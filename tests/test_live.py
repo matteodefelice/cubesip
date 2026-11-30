@@ -139,3 +139,90 @@ def test_tessera_embeddings(config, tmp_path: Path) -> None:
     assert result.manifest_rows[0]["crs"] == "EPSG:32631"
     child = {**request, "geohash": "u094v8k"}
     assert cubesip.run(child, cfg).from_cache
+
+
+def test_beeldmateriaal_orthophoto(config, tmp_path: Path) -> None:
+    """Public Beeldmateriaal tiles: no credentials needed (downloads two ~40 MB tile indexes)."""
+    cfg = _isolated(config, tmp_path).model_copy(update={"data_dir": tmp_path})
+    request = {
+        "driver": "beeldmateriaal",
+        "dataset": "ortho_hr",
+        "variables": ["red", "nir"],
+        "geohash": "u178kdc",
+        "time": {"start": "2025-01-01", "end": "2025-12-31"},
+        "target_dir": str(tmp_path),
+    }
+    report = cubesip.check(request, cfg)
+    assert report.ok, report.summary()
+    result = cubesip.run(request, cfg)
+    ds = result.dataset
+    assert ds.sizes["x"] > 1000 and float(ds["x"][1] - ds["x"][0]) == pytest.approx(0.08)
+    assert int((ds["nir"] > 0).sum()) > 0
+    assert result.manifest_rows[0]["crs"] == "EPSG:28992"
+    assert cubesip.run({**request, "geohash": "u178kdck"}, cfg).from_cache
+
+
+def test_beeldmateriaal_older_years(config, tmp_path: Path) -> None:
+    """8 cm RGB before 2025 (RGB-only index) and 25 cm RGB + near-infrared, both 2024."""
+    cfg = _isolated(config, tmp_path).model_copy(update={"data_dir": tmp_path})
+    base = {
+        "driver": "beeldmateriaal",
+        "geohash": "u177rxt",  # inside the RD tile 122000_518000
+        "time": {"start": "2024-01-01", "end": "2024-12-31"},
+        "target_dir": str(tmp_path),
+    }
+    hr = cubesip.run({**base, "dataset": "ortho_hr", "variables": ["red", "blue"]}, cfg)
+    assert float(hr.dataset["x"][1] - hr.dataset["x"][0]) == pytest.approx(0.08)
+    assert int((hr.dataset["red"] > 0).sum()) > 0
+    lr = cubesip.run({**base, "dataset": "ortho_lr", "variables": ["nir", "red"]}, cfg)
+    assert float(lr.dataset["x"][1] - lr.dataset["x"][0]) == pytest.approx(0.25)
+    assert float(lr.dataset["nir"].mean()) > float(lr.dataset["red"].mean())  # vegetation
+    report = cubesip.check({**base, "dataset": "ortho_hr", "variables": ["nir"]}, cfg)
+    assert not report.ok and "ortho_lr" in report.error
+
+
+JRC_FLOOD_RP100 = (
+    "https://cidportal.jrc.ec.europa.eu/ftp/jrc-opendata/FLOODS/GlobalMaps/"
+    "floodMapGL_rp100y.zip!floodMapGL_rp100y.tif"
+)
+# STORM present-climate wind speeds per return period, one zip on 4TU.ResearchData whose URL
+# has no extension
+STORM_WIND_PRESENT = (
+    "https://data.4tu.nl/file/0ea98bdd-5772-4da8-ae97-99735e891aff/"
+    "0b98c6f5-c7af-45bb-bb6e-dac53e1b8d55"
+)
+
+
+def test_url_jrc_flood_depth(config, tmp_path: Path) -> None:
+    """JRC global river flood depth (100-year return period), read inside the remote zip."""
+    cfg = _isolated(config, tmp_path)
+    request = {
+        "driver": "url",
+        "dataset": JRC_FLOOD_RP100,
+        "variables": ["band_1"],
+        "geohash": "u173",  # Amsterdam and its surroundings
+        "time": None,
+        "target_dir": str(tmp_path),
+    }
+    report = cubesip.check(request, cfg)
+    assert report.ok, report.summary()
+    assert report.dataset.crs == "EPSG:4326"
+    result = cubesip.run(request, cfg)
+    assert result.path.name.startswith("url_floodMapGL-rp100y_")
+    assert float(result.dataset["band_1"].max()) > 0  # some flood depth in metres
+    assert cubesip.run({**request, "geohash": "u173z"}, cfg).from_cache
+
+
+def test_url_storm_wind_speed(config, tmp_path: Path) -> None:
+    """STORM 100-year cyclone wind speed, western Pacific, from an extensionless zip URL."""
+    cfg = _isolated(config, tmp_path)
+    request = {
+        "driver": "url",
+        "dataset": f"{STORM_WIND_PRESENT}!STORM_FIXED_RETURN_PERIODS_WP_100_YR_RP.tif",
+        "variables": ["band_1"],
+        "geohash": "wdw5",  # Manila
+        "time": None,
+        "target_dir": str(tmp_path),
+    }
+    result = cubesip.run(request, cfg)
+    assert 20 < float(result.dataset["band_1"].max()) < 100  # m/s
