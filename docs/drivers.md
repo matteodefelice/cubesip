@@ -12,6 +12,7 @@ from. To add a new source, see [writing-a-driver.md](writing-a-driver.md).
 | `tessera` | TESSERA store version, e.g. `v1.1` (or a store URL) | [TESSERA](https://github.com/ucam-eo/tessera) embeddings, read with [geotessera](https://github.com/ucam-eo/geotessera)'s Zarr API from the public Source Cooperative stores | none |
 | `beeldmateriaal` | `ortho_hr` (8 cm, spring) or `ortho_lr` (25 cm, summer) | [Beeldmateriaal Nederland](https://www.beeldmateriaal.nl/dataroom) aerial orthophotos of the Netherlands (RGB and near-infrared), the open-data GeoTIFF tiles behind PDOK Luchtfoto RGB / CIR, read window by window over HTTP | none |
 | `gfw` | GFW Data API dataset id, optionally with a version, e.g. `umd_tree_cover_loss` or `umd_tree_cover_loss/v1.12` | [Global Forest Watch](https://www.globalforestwatch.org) raster layers (tree cover loss, tree cover density, integrated deforestation alerts, primary forests, forest carbon...), read window by window from the 10° GeoTIFF tiles behind the [GFW Data API](https://data-api.globalforestwatch.org) | `gfw` (API key) |
+| `aqueduct` | flood type and scenario, e.g. `riverine/rcp8p5/NorESM1-M/2050` or `coastal/historical/nosub` | [WRI Aqueduct Floods hazard maps](https://datasets.wri.org/datasets/aqueduct-floods-hazard-maps) v2: global riverine and coastal inundation depth (~1 km) per return period, read window by window from the GeoTIFFs on `aqueduct.wridata.org` | none |
 | `url` | `http(s)` URL of a GeoTIFF/COG, NetCDF or Zarr store, or `<zip URL>!<GeoTIFF inside the zip>` | one file on a web server, read with HTTP range requests (GDAL `/vsicurl/` and `/vsizip/`, netCDF-C byte-range mode, Zarr over HTTP); meant for global hazard and exposure maps such as those in the [Climate Risk STAC](https://climate-risk-data.github.io/climate-risk-stac/) | none |
 | `local` | path to a Zarr store, NetCDF or GeoTIFF | the local file system, read with xarray | none |
 
@@ -268,6 +269,64 @@ has; the full catalogue is at `https://data-api.globalforestwatch.org/datasets`)
 [examples/forest_loss.py](../examples/forest_loss.py) combines the three main layers for a
 site in the Brazilian Amazon: yearly tree cover loss in hectares (where tree cover was
 >= 30 % in 2000), a map of the loss year, and monthly alerts per confidence.
+
+## WRI Aqueduct Floods: `aqueduct`
+
+[Aqueduct Floods](https://www.wri.org/applications/aqueduct/floods/) (WRI, version 2, 2020)
+models river and coastal flooding worldwide, today and in 2030, 2050 and 2080 under RCP 4.5
+and RCP 8.5. WRI publishes the results as 689 global GeoTIFFs at
+[aqueduct.wridata.org/AqueductFloods20](https://aqueduct.wridata.org/AqueductFloods20/index.html):
+inundation depth in metres, 30 arc seconds (~1 km), EPSG:4326, one file per flood type,
+scenario, climate model or subsidence setting, year and return period. Licence CC BY 4.0;
+no account is needed.
+
+The driver groups the files that differ only in return period: `dataset` names the scenario,
+`variables` the return periods, so one request gives the whole depth-frequency curve of a cell
+in one NetCDF.
+
+```python
+result = cubesip.run(
+    {
+        "driver": "aqueduct",
+        "dataset": "riverine/rcp8p5/NorESM1-M/2050",
+        "variables": ["rp10", "rp100", "rp1000"],
+        "geohash": "u173",
+        "time": None,  # the year is part of the dataset
+        "target_dir": "./data",
+    }
+)
+depth = result.dataset["rp100"]  # float32 (lat, lon), metres
+```
+
+| `dataset` | Maps |
+|---|---|
+| `riverine/historical` | river floods, baseline climate (1960-1999, WATCH forcing) |
+| `riverine/<rcp4p5\|rcp8p5>/<GCM>/<2030\|2050\|2080>` | river floods projected with one of the GCMs `NorESM1-M`, `GFDL-ESM2M`, `HadGEM2-ES`, `IPSL-CM5A-LR`, `MIROC-ESM-CHEM` |
+| `coastal/historical/<nosub\|wtsub>` | coastal floods, today's sea level, without or with land subsidence |
+| `coastal/historical/wtsub/<2030\|2050\|2080>` | today's sea level with the subsidence expected by then |
+| `coastal/<rcp4p5\|rcp8p5>/<nosub\|wtsub>/<2030\|2050\|2080>[/<p5\|p50\|p95>]` | projected sea-level rise, at its 5th, 50th or 95th percentile (p95, WRI's default, when left out) |
+
+- **Spelling**: case does not matter, and `river`/`coast`, `baseline`, `rcp45`/`rcp4.5` and
+  `rcp85`/`rcp8.5` are accepted. The manifest and file names use the canonical form, e.g.
+  `coastal/rcp8p5/wtsub/2050/p95` and `aqueduct_coastal-rcp8p5-wtsub-2050-p95_<geohash>_...`.
+- **variables**: `rp2`, `rp5`, `rp10`, `rp25`, `rp50`, `rp100`, `rp250`, `rp500`, `rp1000`
+  (years); coastal maps also have `rp1_5`. `time` must be `null`; there are no options.
+- **Values**: depth in metres, 0 on dry land, NaN where the map has no data (sea, outside
+  the model domain). A cell that is NaN everywhere raises `EmptyResultError`. The maps assume
+  **no flood protection** (dikes, levees), so in a protected delta they show where water
+  would go, not how often it does. In the riverine maps many pixels carry a few centimetres:
+  pick a depth threshold before counting a pixel as flooded.
+- **Output**: lat/lon on the maps' own pixel grid, every pixel touching the geohash cell, so
+  a child geohash is cut from the cached file. The files read are listed in the NetCDF
+  attribute `source_files`; `source`, `license` and `references` say where they come from.
+- **Speed**: the GeoTIFFs are not cloud-optimised (strips one row high), so a read transfers
+  whole rows of the global map, about 4 kB per row. A level-4 cell takes a few seconds per
+  return period (they are read in parallel); a level-2 cell reads about 1000 rows per map.
+
+[examples/aqueduct_floods.py](../examples/aqueduct_floods.py) compares depth-frequency curves
+for two Dutch sites: coastal floods around Rotterdam today and in 2080 under RCP 8.5 (at three
+sea-level rise percentiles), and river floods near Nijmegen at baseline and in 2050 for each
+of the five GCMs.
 
 ## Files on a web server: `url`
 

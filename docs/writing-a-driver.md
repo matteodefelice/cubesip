@@ -82,6 +82,7 @@ All drivers inherit from `Driver` in [drivers/base.py](../src/cubesip/drivers/ba
 | `fetch(request, out_path)` | yes | Download, build an `xarray.Dataset`, write it to `out_path` with `write_netcdf`, return the path. |
 | `validate(request)` | optional | Extra checks on the request (e.g. "time must be whole years"). Call `super().validate(request)` first so unknown options are still refused. Raise `ValueError`. |
 | `dataset_key(dataset)` | optional | Turn the user's `dataset` into one standard spelling (e.g. drop a trailing `/`, expand `v1.1` to a URL). Two spellings of the same dataset must give the same key, or the cache will not find the file. |
+| `file_slug(dataset_key)` | optional | The dataset's label in output file names. By default the last part of the key (`umd_tree_cover_loss/v1.12` gives `umd-tree-cover-loss-v1-12`); override it when keys differ only in earlier parts (see `aqueduct.py`). |
 | `backend_url` | optional | Address of the service. Stored in the manifest so a file from one service is never reused for another. Empty by default. |
 | `max_request_bytes` | optional | Size above which `check` warns. `None` (no warning) by default. |
 

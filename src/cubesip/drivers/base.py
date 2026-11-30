@@ -11,7 +11,7 @@ import xarray as xr
 
 from cubesip import spatial
 from cubesip.config import Config
-from cubesip.output import provenance_attrs, write_netcdf
+from cubesip.output import dataset_slug, provenance_attrs, write_netcdf
 from cubesip.request import Request
 
 
@@ -54,6 +54,12 @@ class Driver(ABC):
         By default this only trims spaces.
         """
         return dataset.strip()
+
+    def file_slug(self, dataset_key: str) -> str:
+        """The dataset's label in output file names. By default the last part of the key (see
+        ``output.dataset_slug``); a driver whose keys differ only in earlier parts overrides it.
+        """
+        return dataset_slug(dataset_key)
 
     @property
     def backend_url(self) -> str:
