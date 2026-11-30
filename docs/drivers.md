@@ -11,6 +11,7 @@ from. To add a new source, see [writing-a-driver.md](writing-a-driver.md).
 | `edh` | Earth Data Hub dataset path, e.g. `era5/era5-single-levels-atmosphere-v0` | Earth Data Hub Zarr, streamed with xarray | `earthdatahub` |
 | `tessera` | TESSERA store version, e.g. `v1.1` (or a store URL) | [TESSERA](https://github.com/ucam-eo/tessera) embeddings, read with [geotessera](https://github.com/ucam-eo/geotessera)'s Zarr API from the public Source Cooperative stores | none |
 | `beeldmateriaal` | `ortho_hr` (8 cm, spring) or `ortho_lr` (25 cm, summer) | [Beeldmateriaal Nederland](https://www.beeldmateriaal.nl/dataroom) aerial orthophotos of the Netherlands (RGB and near-infrared), the open-data GeoTIFF tiles behind PDOK Luchtfoto RGB / CIR, read window by window over HTTP | none |
+| `gfw` | GFW Data API dataset id, optionally with a version, e.g. `umd_tree_cover_loss` or `umd_tree_cover_loss/v1.12` | [Global Forest Watch](https://www.globalforestwatch.org) raster layers (tree cover loss, tree cover density, integrated deforestation alerts, primary forests, forest carbon...), read window by window from the 10° GeoTIFF tiles behind the [GFW Data API](https://data-api.globalforestwatch.org) | `gfw` (API key) |
 | `url` | `http(s)` URL of a GeoTIFF/COG, NetCDF or Zarr store, or `<zip URL>!<GeoTIFF inside the zip>` | one file on a web server, read with HTTP range requests (GDAL `/vsicurl/` and `/vsizip/`, netCDF-C byte-range mode, Zarr over HTTP); meant for global hazard and exposure maps such as those in the [Climate Risk STAC](https://climate-risk-data.github.io/climate-risk-stac/) | none |
 | `local` | path to a Zarr store, NetCDF or GeoTIFF | the local file system, read with xarray | none |
 
@@ -194,6 +195,79 @@ ndvi = (ds["nir"].astype("float32") - ds["red"]) / (ds["nir"].astype("float32") 
   week. About 2% of the 8 cm tiles are listed twice (two neighbouring flight blocks); the
   most recently modified file is used. The URLs of the tiles read are stored in the NetCDF
   attribute `source_tiles`.
+
+## Global Forest Watch: `gfw`
+
+[Global Forest Watch](https://www.globalforestwatch.org) (GFW) publishes its global forest
+layers through the [GFW Data API](https://data-api.globalforestwatch.org). Each dataset
+version holds *raster tile sets*: GeoTIFF tiles of 10 x 10 degrees, one set per **pixel
+meaning** (what a value stands for) and per **grid** (`10/40000` is 40000 pixels per tile,
+about 30 m; `10/100000` about 10 m). The `gfw` driver finds the tiles the geohash touches,
+asks the API for each one and reads only the pixels over the cell, with HTTP range requests.
+
+```python
+result = cubesip.run(
+    {
+        "driver": "gfw",
+        "dataset": "umd_tree_cover_loss",  # latest version; or "umd_tree_cover_loss/v1.12"
+        "variables": ["year"],  # pixel meanings
+        "geohash": "6w759",  # Rondonia, Brazil, ~4.9 x 4.9 km
+        "time": None,  # GFW layers are static maps
+    }
+)
+loss_year = result.dataset["year"]  # uint16 (lat, lon): 0 = no loss, else 2001..2025
+```
+
+Some useful datasets and their pixel meanings (`cubesip.check` lists the ones a version
+has; the full catalogue is at `https://data-api.globalforestwatch.org/datasets`):
+
+| `dataset` | `variables` | What |
+|---|---|---|
+| `umd_tree_cover_loss` | `year`; `year__tcd30_2000` (only where tree cover was >= 30 % in 2000; also tcd10...tcd75) | year of tree cover loss, 30 m, annual (Hansen/UMD) |
+| `umd_tree_cover_density_2000` | `percent`, `threshold` | tree canopy cover in 2000, 30 m |
+| `gfw_integrated_alerts` | `date_conf` | GLAD-L + GLAD-S2 + RADD deforestation alerts, 10 m, daily |
+| `umd_glad_dist_alerts` | `date_conf` and others | DIST-ALERT vegetation disturbance, 30 m |
+| `gfw_primary_forests` | `primary_forest` | humid tropical primary forest 2001 |
+| `gfw_forest_carbon_gross_emissions`, `..._gross_removals`, `..._net_flux` | see `check` | forest carbon flux, 30 m |
+
+- **API key**: listing datasets, versions and tiles needs no account, but downloading tiles
+  needs a GFW API key, set as `gfw.api_key` in `cubesip.yaml` or as `$GFW_API_KEY`. Keys
+  are free: sign up with `POST /auth/sign-up`, get a token with `POST /auth/token`, then
+  create a key with `POST /auth/apikey` (see the
+  [authentication docs](https://data-api.globalforestwatch.org/#tag/Authentication)). Keys
+  expire after a year; a key restricted to some domains is refused elsewhere.
+- **Versions**: a dataset without a version (or with `latest`) is resolved to the concrete
+  version before the cache is looked up, and that is what the manifest records
+  (`umd_tree_cover_loss/v1.13`). A new yearly release is therefore downloaded again, never
+  mixed with the old one. Alerts get a new version every day (`v20261130`), so each day's
+  request is a new download; pin a version to reuse a file. Resolving `latest` needs the
+  network, also for a cached request.
+- **`time`** must be `null`: dates are pixel values (loss year, alert date), not a time
+  dimension. Select years or dates after loading, e.g. `loss_year.where(loss_year >= 2020)`.
+- **`options.grid`**: the grid to read. The default is `10/40000` (GFW's native 30 m grid)
+  when it has every requested variable, otherwise the finest grid that has them all (e.g.
+  `10/100000` for the 10 m alerts). 30 m layers are also published on `10/100000`,
+  resampled to match the alerts: ask for it only to stack them pixel by pixel with alerts.
+- **`options.decode`** (default `true`): when the layer's metadata has a value table whose
+  meanings are numbers, the values are replaced by them (loss year 1..25 becomes
+  2001..2025, as `uint16`, 0 where there is no loss). With `false`, values are kept as
+  published, with the nodata value in the `gfw_nodata` attribute.
+- **Integrated alerts** pack two things into `date_conf`: `10000 * confidence + days since
+  2014-12-31` (confidence 2 low, 3 high, 4 highest). `cubesip.drivers.gfw.decode_date_conf`
+  splits them into `alert_date` (datetime64, NaT where there is no alert) and
+  `alert_confidence`.
+- **Output**: lat/lon (EPSG:4326) on the layer's own pixel grid, so cells and layers on the
+  same grid line up exactly and a child geohash is cut from the cached file. Where no tile
+  exists (sea, outside the tropics for the alerts) values are the layer's nodata (0);
+  `check()` reports the share of the area without tiles. Size is small at 30 m: a level-5
+  cell is about 180 x 180 pixels, a level-4 cell about 1400 x 700. The cube is held in
+  memory before writing, and `check()` warns above 2 GB.
+- Tile lists come from each tile set's public `tiles.geojson` and are kept as small CSVs in
+  `<data_dir>/_index/`. The tiles read are listed in the NetCDF attribute `source_tiles`.
+
+[examples/forest_loss.py](../examples/forest_loss.py) combines the three main layers for a
+site in the Brazilian Amazon: yearly tree cover loss in hectares (where tree cover was
+>= 30 % in 2000), a map of the loss year, and monthly alerts per confidence.
 
 ## Files on a web server: `url`
 

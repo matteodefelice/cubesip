@@ -96,7 +96,12 @@ def check(request: Request, config: Config, driver: Driver | None = None) -> Che
         report.error = str(exc)
         return report
 
-    key = driver.dataset_key(request.dataset)
+    try:
+        # Some drivers ask the source here (e.g. to resolve a 'latest' version).
+        key = driver.dataset_key(request.dataset)
+    except (DatasetNotFoundError, PermissionError) as exc:
+        report.error = str(exc)
+        return report
     backend = driver.backend_url
     report.cache_hit = Manifest(config.manifest).find_covering(request, key, backend)
     if report.cache_hit is not None:

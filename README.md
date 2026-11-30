@@ -2,9 +2,9 @@
 
 Retrieve remote sensing and climate data for a site or region, addressed by a
 [geohash](https://en.wikipedia.org/wiki/Geohash), from openEO back-ends, any STAC catalogue,
-Earth Data Hub, TESSERA embeddings, Dutch 8 cm aerial orthophotos, single files on a web
-server (e.g. global hazard maps) or local Zarr/NetCDF/GeoTIFF, with a shared CSV manifest
-that avoids downloading the same data twice.
+Earth Data Hub, TESSERA embeddings, Dutch 8 cm aerial orthophotos, Global Forest Watch
+layers, single files on a web server (e.g. global hazard maps) or local Zarr/NetCDF/GeoTIFF,
+with a shared CSV manifest that avoids downloading the same data twice.
 
 See [plan.MD](plan.MD) for the goals and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for
 the design decisions and milestone status.
@@ -87,6 +87,16 @@ minute.
 
 ```bash
 uv run --group examples python examples/hazard_maps.py
+```
+
+[examples/forest_loss.py](examples/forest_loss.py) reads three Global Forest Watch layers
+with the `gfw` driver for a 5 x 5 km cell in Rondonia (Brazil): tree cover density in 2000,
+the year of tree cover loss and the integrated deforestation alerts. It sums the loss in
+hectares per year since 2001, counts the alerts per month and confidence, and saves a chart
+to `data/`. It needs a free GFW API key (see [docs/drivers.md](docs/drivers.md)).
+
+```bash
+uv run --group examples python examples/forest_loss.py
 ```
 
 Two scripts in [examples/](examples/) compute a yearly metric for one site. Both make one

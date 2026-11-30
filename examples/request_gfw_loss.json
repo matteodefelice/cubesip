@@ -1,0 +1,8 @@
+{
+  "driver": "gfw",
+  "dataset": "umd_tree_cover_loss",
+  "variables": ["year"],
+  "geohash": "6w759",
+  "time": null,
+  "target_dir": "./data"
+}

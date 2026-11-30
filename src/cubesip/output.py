@@ -19,10 +19,13 @@ _KEEP_ENCODING = ("grid_mapping", "coordinates")
 def dataset_slug(dataset_key: str) -> str:
     """Make a short label for a dataset that is safe in a file name: the last part of its path
     (of the archive member, for ``<zip URL>!<member>``), without extension, with unusual
-    characters replaced by '-'.
+    characters replaced by '-'. When the last part is only a version (``v1.12``), the part
+    before it is kept too: ``umd_tree_cover_loss/v1.12`` gives ``umd-tree-cover-loss-v1-12``.
     """
-    segment = [part for part in re.split(r"[/\\!]", dataset_key) if part][-1:] or ["dataset"]
-    stem = re.sub(r"\.(zarr|nc|nc4|netcdf|tif|tiff)$", "", segment[0], flags=re.IGNORECASE)
+    parts = [part for part in re.split(r"[/\\!]", dataset_key) if part] or ["dataset"]
+    if len(parts) > 1 and re.fullmatch(r"v\d+(\.\d+)*", parts[-1]):
+        parts = [f"{parts[-2]}-{parts[-1]}"]
+    stem = re.sub(r"\.(zarr|nc|nc4|netcdf|tif|tiff)$", "", parts[-1], flags=re.IGNORECASE)
     slug = re.sub(r"[^A-Za-z0-9-]+", "-", stem).strip("-")
     return slug[:40] or "dataset"
 

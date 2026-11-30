@@ -17,7 +17,15 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from cubesip import geohash as gh
 
 DriverName = Literal[
-    "openeo", "cdse_federation", "stac", "edh", "tessera", "beeldmateriaal", "url", "local"
+    "openeo",
+    "cdse_federation",
+    "stac",
+    "edh",
+    "tessera",
+    "beeldmateriaal",
+    "gfw",
+    "url",
+    "local",
 ]
 
 
@@ -59,6 +67,7 @@ class Request(BaseModel):
         "CDSE + Terrascope), 'stac' (any STAC collection, loaded with openEO load_stac), "
         "'edh' (Earth Data Hub Zarr), 'tessera' (TESSERA embeddings via geotessera), "
         "'beeldmateriaal' (Dutch 8 or 25 cm aerial orthophotos, RGB + near-infrared), "
+        "'gfw' (Global Forest Watch raster layers: tree cover loss, alerts...), "
         "'url' (one GeoTIFF/NetCDF/Zarr on a web server, e.g. a global hazard map), "
         "'local' (Zarr/NetCDF/GeoTIFF on disk)."
     )
@@ -69,6 +78,8 @@ class Request(BaseModel):
         "edh: dataset path (e.g. era5/era5-single-levels-atmosphere-v0) or full URL; "
         "tessera: store version (e.g. v1.1) or store URL; "
         "beeldmateriaal: ortho_hr (8 cm, spring) or ortho_lr (25 cm, summer); "
+        "gfw: GFW Data API dataset id, optionally with a version (e.g. umd_tree_cover_loss "
+        "or umd_tree_cover_loss/v1.12); "
         "url: http(s) URL of the file or store, or <zip URL>!<GeoTIFF inside the zip>; "
         "local: path to the store/file.",
     )
@@ -94,7 +105,7 @@ class Request(BaseModel):
         default_factory=dict,
         description="Driver-specific extras, e.g. {'max_cloud_cover': 60} for openeo, "
         "cdse_federation and stac; {'bands': [0, 1, 2]} for tessera; "
-        "{'resolution': 0.25} for beeldmateriaal.",
+        "{'resolution': 0.25} for beeldmateriaal; {'grid': '10/40000'} for gfw.",
     )
 
     @field_validator("geohash")

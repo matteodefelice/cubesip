@@ -49,3 +49,10 @@ earthdatahub:
   url: https://data.earthdatahub.destine.eu
   # Personal access token from your Earth Data Hub account (https://earthdatahub.destine.eu)
   token: ""
+
+# --- Global Forest Watch ------------------------------------------------------------------
+gfw:
+  # GFW Data API key, needed to download tiles (listing datasets needs none). Free: sign up
+  # and create a key as described at https://data-api.globalforestwatch.org/#tag/Authentication
+  # Can also be given as $GFW_API_KEY.
+  api_key: ""
