@@ -1,6 +1,6 @@
 [project]
 name = "cubesip"
-version = "0.1.0.dev0"
+version = "0.2"
 description = "Retrieve remote sensing and climate data cubes for regional or site-specific analysis, addressed by geohash."
 readme = "README.md"
 requires-python = ">=3.11"
