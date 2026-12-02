@@ -1,0 +1,8 @@
+{
+  "driver": "aqueduct",
+  "dataset": "riverine/rcp8p5/NorESM1-M/2050",
+  "variables": ["rp10", "rp100", "rp1000"],
+  "geohash": "u173",
+  "time": null,
+  "target_dir": "./data"
+}

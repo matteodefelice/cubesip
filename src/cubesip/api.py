@@ -76,7 +76,7 @@ def run(request: RequestLike, config: ConfigLike = None, *, force: bool = False)
             f"available: {info.available_variables}"
         )
 
-    out_path = output_path(req, key, backend, cfg.data_dir)
+    out_path = output_path(req, key, backend, cfg.data_dir, slug=driver.file_slug(key))
     log.info("fetching %s %s for %s -> %s", req.driver, key, req.geohash, out_path)
     if req.stage_locally:
         _fetch_staged(driver, req, out_path)

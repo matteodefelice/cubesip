@@ -3,7 +3,7 @@
 Retrieve remote sensing and climate data for a site or region, addressed by a
 [geohash](https://en.wikipedia.org/wiki/Geohash), from openEO back-ends, any STAC catalogue,
 Earth Data Hub, TESSERA embeddings, Dutch 8 cm aerial orthophotos, Global Forest Watch
-layers, single files on a web server (e.g. global hazard maps) or local Zarr/NetCDF/GeoTIFF,
+layers, WRI Aqueduct flood hazard maps, single files on a web server (e.g. global hazard maps) or local Zarr/NetCDF/GeoTIFF,
 with a shared CSV manifest that avoids downloading the same data twice.
 
 See [plan.MD](plan.MD) for the goals and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for
@@ -89,6 +89,16 @@ minute.
 uv run --group examples python examples/hazard_maps.py
 ```
 
+[examples/aqueduct_floods.py](examples/aqueduct_floods.py) uses the `aqueduct` driver to
+compare WRI Aqueduct flood depth-frequency curves, today and in the future: coastal floods
+around Rotterdam in 2080 under RCP 8.5 (5th, 50th and 95th percentile of sea-level rise), and
+river floods near Nijmegen in 2050 for each of five climate models. No account is needed; the
+first run takes about a minute.
+
+```bash
+uv run --group examples python examples/aqueduct_floods.py
+```
+
 [examples/forest_loss.py](examples/forest_loss.py) reads three Global Forest Watch layers
 with the `gfw` driver for a 5 x 5 km cell in Rondonia (Brazil): tree cover density in 2000,
 the year of tree cover loss and the integrated deforestation alerts. It sums the loss in
@@ -162,7 +172,9 @@ for its large paddocks, and each field is averaged over its own 10 m pixels. It 
 A request names one driver, which decides what `dataset` means and where the data come
 from: `openeo` and `cdse_federation` (openEO collections), `stac` (any STAC collection, via
 openEO), `edh` (Earth Data Hub), `tessera` (TESSERA embeddings), `beeldmateriaal` (8 or 25 cm
-RGB and near-infrared aerial orthophotos of the Netherlands, as in PDOK Luchtfoto), `url`
+RGB and near-infrared aerial orthophotos of the Netherlands, as in PDOK Luchtfoto), `gfw`
+(Global Forest Watch raster layers), `aqueduct` (WRI Aqueduct Floods riverine and coastal
+flood depth per return period, today and under RCP 4.5 / 8.5), `url`
 (one GeoTIFF, NetCDF or Zarr on a web server, also a GeoTIFF inside a remote zip) and
 `local` (Zarr, NetCDF, GeoTIFF). See [docs/drivers.md](docs/drivers.md) for what each one
 needs, how to filter scenes, and which filter operators the back-ends accept.

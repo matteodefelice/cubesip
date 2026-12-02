@@ -31,14 +31,19 @@ def dataset_slug(dataset_key: str) -> str:
 
 
 def output_path(
-    request: Request, dataset_key: str, backend: str = "", default_dir: str | Path = "data"
+    request: Request,
+    dataset_key: str,
+    backend: str = "",
+    default_dir: str | Path = "data",
+    slug: str | None = None,
 ) -> Path:
     """Choose where to save the NetCDF file of a request: inside the request's ``target_dir``, or
     ``default_dir`` (the config's ``data_dir``) when the request gives none. The file name looks
     like ``{driver}_{slug}_{geohash}_{start}-{end}_{hash8}.nc``.
 
     ``hash8`` covers dataset, variables, options and back-end, so the same request sent to
-    two back-ends gives two files instead of one overwriting the other.
+    two back-ends gives two files instead of one overwriting the other. ``slug`` replaces the
+    label made from the dataset key by :func:`dataset_slug` (a driver's ``file_slug``).
     """
     if request.time is None:
         period = "static"
@@ -52,7 +57,8 @@ def output_path(
     if backend:  # left out when empty so local file names stay as they were
         identity["backend"] = backend
     digest = hashlib.sha1(canonical_json(identity).encode()).hexdigest()[:8]
-    name = f"{request.driver}_{dataset_slug(dataset_key)}_{request.geohash}_{period}_{digest}.nc"
+    label = slug or dataset_slug(dataset_key)
+    name = f"{request.driver}_{label}_{request.geohash}_{period}_{digest}.nc"
     folder = request.target_dir if request.target_dir is not None else default_dir
     return Path(folder).expanduser().resolve() / name
 
