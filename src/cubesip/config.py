@@ -53,6 +53,10 @@ class StacConfig(_Section):
 
 class EarthDataHubConfig(_Section):
     url: str = "https://data.earthdatahub.destine.eu"
+    # Collections served from a different host than ``url``: first path segment -> host.
+    collection_urls: dict[str, str] = Field(
+        default_factory=lambda: {"climate-dt-2": "https://api.earthdatahub.destine.eu"}
+    )
     token: SecretStr | None = None
 
 

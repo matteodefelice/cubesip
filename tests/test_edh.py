@@ -102,6 +102,18 @@ def test_dataset_key_normalisation(tmp_path: Path) -> None:
     assert driver.store_url(driver.dataset_key(other)) == other
 
 
+def test_collection_on_other_host(tmp_path: Path) -> None:
+    driver = EarthDataHubDriver(_config(tmp_path, "https://data.earthdatahub.destine.eu"))
+    dt = "climate-dt-2/IFS-NEMO-SSP3-7.0-sfc-hourly-standard-v0"
+    api = f"https://api.earthdatahub.destine.eu/{dt}.zarr"
+    assert driver.store_url(driver.dataset_key(dt)) == api
+    assert driver.dataset_key(api) == dt
+    # ERA5 stays on the data host, also when given with the api host in front.
+    assert driver.store_url(DATASET).startswith("https://data.earthdatahub.destine.eu/")
+    odd = f"https://api.earthdatahub.destine.eu/{DATASET}.zarr"
+    assert driver.store_url(driver.dataset_key(odd)) == odd
+
+
 def test_check_and_run_through_http(edh_server: str, tmp_path: Path) -> None:
     config = _config(tmp_path, edh_server)
     request = _request(tmp_path)

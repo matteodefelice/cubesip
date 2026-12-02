@@ -1,7 +1,9 @@
 """Earth Data Hub driver: stream Zarr stores over HTTPS with xarray + zarr.
 
 - dataset: path relative to ``earthdatahub.url`` (``era5/era5-single-levels-atmosphere-v0``,
-  ``.zarr`` optional) or a full https URL
+  ``.zarr`` optional) or a full https URL; collections listed in
+  ``earthdatahub.collection_urls`` (e.g. ``climate-dt-2`` on api.earthdatahub.destine.eu) are
+  fetched from their own host
 - auth: user ``edh`` + personal token, sent as an HTTP basic-auth header through fsspec
   ``storage_options`` so the token never appears in URLs, reprs or error messages
 - opened lazily (``engine="zarr", chunks={}``); only the selected chunks are downloaded
@@ -34,13 +36,28 @@ class EarthDataHubDriver(XarraySourceDriver):
         """The service the data come from: the Earth Data Hub address."""
         return self.base_url
 
+    def host_for(self, dataset_key: str) -> str:
+        """The host serving a dataset: the one set for its collection (first path segment) in
+        ``earthdatahub.collection_urls``, else ``earthdatahub.url``.
+        """
+        collection = dataset_key.strip("/").split("/", 1)[0]
+        host = self.config.earthdatahub.collection_urls.get(collection)
+        return host.rstrip("/") if host else self.base_url
+
     def dataset_key(self, dataset: str) -> str:
         """Give the dataset in a standard form: drop the hub address if it was included, and any
         trailing '/' or '.zarr', so different ways of writing the same dataset match.
         """
         value = dataset.strip()
-        if value.startswith(self.base_url + "/"):
-            value = value[len(self.base_url) + 1 :]
+        extra = self.config.earthdatahub.collection_urls.values()
+        hosts = {self.base_url, *(h.rstrip("/") for h in extra)}
+        for host in hosts:
+            if value.startswith(host + "/"):
+                rest = value[len(host) + 1 :]
+                # Only shorten when the short form would be sent back to the same host.
+                if self.host_for(rest) == host:
+                    value = rest
+                break
         value = value.rstrip("/")
         if value.endswith(".zarr"):
             value = value[: -len(".zarr")]
@@ -50,7 +67,7 @@ class EarthDataHubDriver(XarraySourceDriver):
         """Full web address of the dataset's Zarr store."""
         if dataset_key.startswith(("http://", "https://")):
             return f"{dataset_key}.zarr"
-        return f"{self.base_url}/{dataset_key}.zarr"
+        return f"{self.host_for(dataset_key)}/{dataset_key}.zarr"
 
     def _storage_options(self) -> dict:
         """Build the login header from the Earth Data Hub token. Raises PermissionError if no token
