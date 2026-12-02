@@ -114,3 +114,18 @@ def test_errors(era5_ds) -> None:
         subset(era5_ds, gh.bbox(gh.encode(-30.0, 20.0, 4)), DAY1, ["t2m"])
     with pytest.raises(EmptySelectionError, match="no time steps"):
         subset(era5_ds, box, TimeRange(start=date(2030, 1, 1), end=date(2030, 1, 2)), ["t2m"])
+
+
+@pytest.mark.parametrize("calendar", ["noleap", "360_day"])
+def test_subset_time_on_cftime_calendar(calendar: str) -> None:
+    """Climate-model files (CMIP6) use calendars that decode to cftime, not datetime64."""
+    import xarray as xr
+
+    ds = era5_like(hours=1)
+    times = xr.date_range("2024-02-25", periods=10, freq="D", calendar=calendar, use_cftime=True)
+    ds = ds.isel(valid_time=[0] * times.size).assign_coords(valid_time=times)
+    box = gh.bbox(gh.encode(45.3, 3.7, 5))
+    # Feb 28 -> Mar 2: in 360_day Feb has 30 days, in noleap Feb 29 is missing.
+    out = subset(ds, box, TimeRange(start=date(2024, 2, 28), end=date(2024, 3, 2)), ["t2m"])
+    expected = {"noleap": 3, "360_day": 5}[calendar]
+    assert out.sizes["valid_time"] == expected

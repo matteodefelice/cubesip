@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import NamedTuple
 
 import numpy as np
-import pandas as pd
 import xarray as xr
 from pyproj import CRS, Transformer
 
@@ -204,10 +203,16 @@ def subset(
     if time is not None:
         if dims.time is None:
             raise ValueError("dataset has no time dimension: use time=null in the request")
-        times = pd.DatetimeIndex(selected[dims.time].values)
-        start = pd.Timestamp(time.start)
-        stop = pd.Timestamp(time.end_exclusive)
-        idx = np.flatnonzero((times >= start) & (times < stop))
+        # A pandas DatetimeIndex, or an xarray CFTimeIndex for non-standard calendars (e.g. the
+        # noleap / 360_day calendars of climate models). Comparing calendar days as YYYYMMDD
+        # integers works for both and never builds a date the calendar lacks (Feb 29, Feb 30...).
+        times = selected.get_index(dims.time)
+        days = (
+            np.asarray(times.year) * 10000 + np.asarray(times.month) * 100 + np.asarray(times.day)
+        )
+        start = time.start.year * 10000 + time.start.month * 100 + time.start.day
+        end = time.end.year * 10000 + time.end.month * 100 + time.end.day
+        idx = np.flatnonzero((days >= start) & (days <= end))
         if idx.size == 0:
             raise EmptySelectionError(
                 f"no time steps between {time.start} and {time.end} "
