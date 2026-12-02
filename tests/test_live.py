@@ -226,3 +226,29 @@ def test_url_storm_wind_speed(config, tmp_path: Path) -> None:
     }
     result = cubesip.run(request, cfg)
     assert 20 < float(result.dataset["band_1"].max()) < 100  # m/s
+
+
+def test_aqueduct_coastal_and_riverine(config, tmp_path: Path) -> None:
+    """WRI Aqueduct Floods: Rotterdam coastal baseline and a 2050 riverine projection."""
+    cfg = _isolated(config, tmp_path)
+    request = {
+        "driver": "aqueduct",
+        "dataset": "coastal/historical/nosub",
+        "variables": ["rp2", "rp100", "rp1000"],
+        "geohash": "u15p",  # Rotterdam, the Maasvlakte to Schiedam
+        "time": None,
+        "target_dir": str(tmp_path),
+    }
+    report = cubesip.check(request, cfg)
+    assert report.ok, report.summary()
+    assert report.dataset.crs == "EPSG:4326"
+    result = cubesip.run(request, cfg)
+    assert result.path.name.startswith("aqueduct_coastal-historical-nosub_u15p_")
+    ds = result.dataset.load()
+    assert float(ds["rp1000"].max()) >= float(ds["rp100"].max()) > 1  # metres, no dikes
+    assert cubesip.run({**request, "geohash": "u15pb"}, cfg).from_cache
+
+    river = cubesip.run(
+        {**request, "dataset": "riverine/rcp8p5/NorESM1-M/2050", "variables": ["rp100"]}, cfg
+    )
+    assert float(river.dataset["rp100"].max()) > 0
