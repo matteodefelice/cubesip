@@ -2,7 +2,8 @@
 
 Retrieve remote sensing and climate data for a site or region, addressed by a
 [geohash](https://en.wikipedia.org/wiki/Geohash), from openEO back-ends, any STAC catalogue,
-Earth Data Hub, TESSERA embeddings, Dutch 8 cm aerial orthophotos, Global Forest Watch
+Earth Data Hub, TESSERA embeddings, Dutch 8 cm aerial orthophotos, Dutch satellite images from
+the Satellietdataportaal (account needed), Global Forest Watch
 layers, WRI Aqueduct flood hazard maps, single files on a web server (e.g. global hazard maps) or local Zarr/NetCDF/GeoTIFF,
 with a shared CSV manifest that avoids downloading the same data twice.
 

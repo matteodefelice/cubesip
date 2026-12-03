@@ -8,6 +8,7 @@ stac             STAC collection URL         load_stac on the back-end named by 
 edh              Earth Data Hub dataset      Earth Data Hub Zarr, read with xarray
 tessera          TESSERA store version       TESSERA embeddings Zarr, read with geotessera
 beeldmateriaal   ortho_hr / ortho_lr         Dutch 8 / 25 cm aerial orthophoto GeoTIFF tiles
+satellietdataportaal  portal STAC collection id  Dutch satellite images (NSO STAC API, account)
 gfw              GFW dataset[/version]       Global Forest Watch raster tiles (Data API)
 aqueduct         <flood type>/<scenario>/..  WRI Aqueduct Floods hazard maps (GeoTIFFs)
 url              GeoTIFF/NetCDF/Zarr URL     one file on a web server, read over HTTP ranges
@@ -35,6 +36,10 @@ _REGISTRY = {
     "edh": ("cubesip.drivers.edh", "EarthDataHubDriver"),
     "tessera": ("cubesip.drivers.tessera", "TesseraDriver"),
     "beeldmateriaal": ("cubesip.drivers.beeldmateriaal", "BeeldmateriaalDriver"),
+    "satellietdataportaal": (
+        "cubesip.drivers.satellietdataportaal",
+        "SatellietdataportaalDriver",
+    ),
     "gfw": ("cubesip.drivers.gfw", "GfwDriver"),
     "aqueduct": ("cubesip.drivers.aqueduct", "AqueductDriver"),
     "url": ("cubesip.drivers.url", "UrlDriver"),

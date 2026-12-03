@@ -11,6 +11,7 @@ from. To add a new source, see [writing-a-driver.md](writing-a-driver.md).
 | `edh` | Earth Data Hub dataset path, e.g. `era5/era5-single-levels-atmosphere-v0` | Earth Data Hub Zarr, streamed with xarray | `earthdatahub` |
 | `tessera` | TESSERA store version, e.g. `v1.1` (or a store URL) | [TESSERA](https://github.com/ucam-eo/tessera) embeddings, read with [geotessera](https://github.com/ucam-eo/geotessera)'s Zarr API from the public Source Cooperative stores | none |
 | `beeldmateriaal` | `ortho_hr` (8 cm, spring) or `ortho_lr` (25 cm, summer) | [Beeldmateriaal Nederland](https://www.beeldmateriaal.nl/dataroom) aerial orthophotos of the Netherlands (RGB and near-infrared), the open-data GeoTIFF tiles behind PDOK Luchtfoto RGB / CIR, read window by window over HTTP | none |
+| `satellietdataportaal` | STAC collection id of the portal, e.g. `SuperView-NEO_Nederland` | the [Satellietdataportaal](https://www.satellietdataportaal.nl) of the Netherlands Space Office: SuperView, Pleiades NEO and older satellite images of the Netherlands, found with its STAC API and read as the 8-bit RGB / false-colour map tiles (WMTS, RD New) that cover the geohash. **Not open data**: a portal account is needed, and use is limited to the Netherlands | `satellietdataportaal` (portal login) |
 | `gfw` | GFW Data API dataset id, optionally with a version, e.g. `umd_tree_cover_loss` or `umd_tree_cover_loss/v1.12` | [Global Forest Watch](https://www.globalforestwatch.org) raster layers (tree cover loss, tree cover density, integrated deforestation alerts, primary forests, forest carbon...), read window by window from the 10° GeoTIFF tiles behind the [GFW Data API](https://data-api.globalforestwatch.org) | `gfw` (API key) |
 | `aqueduct` | flood type and scenario, e.g. `riverine/rcp8p5/NorESM1-M/2050` or `coastal/historical/nosub` | [WRI Aqueduct Floods hazard maps](https://datasets.wri.org/datasets/aqueduct-floods-hazard-maps) v2: global riverine and coastal inundation depth (~1 km) per return period, read window by window from the GeoTIFFs on `aqueduct.wridata.org` | none |
 | `url` | `http(s)` URL of a GeoTIFF/COG, NetCDF or Zarr store, or `<zip URL>!<GeoTIFF inside the zip>` | one file on a web server, read with HTTP range requests (GDAL `/vsicurl/` and `/vsizip/`, netCDF-C byte-range mode, Zarr over HTTP); meant for global hazard and exposure maps such as those in the [Climate Risk STAC](https://climate-risk-data.github.io/climate-risk-stac/) | none |
@@ -196,6 +197,56 @@ ndvi = (ds["nir"].astype("float32") - ds["red"]) / (ds["nir"].astype("float32") 
   week. About 2% of the 8 cm tiles are listed twice (two neighbouring flight blocks); the
   most recently modified file is used. The URLs of the tiles read are stored in the NetCDF
   attribute `source_tiles`.
+
+## Satellietdataportaal satellite images: `satellietdataportaal`
+
+The [Satellietdataportaal](https://www.satellietdataportaal.nl) of the Netherlands Space
+Office (NSO) holds very high resolution satellite images of the Netherlands and the Caribbean
+Netherlands from 2012 on (SuperView NEO, Pleiades NEO, SuperView-1/2, older missions). Its
+STAC API (`https://api.satellietdataportaal.nl/v2/stac/`, spec at `.../v2/stac/docs`) lists
+the scenes, with HTTP Basic login.
+
+**What the driver reads.** Each scene's products (`30cm_BGRN_11bit_SVNEO` and so on) are
+zips of whole scenes, several GB each, which the portal only serves whole: it ignores HTTP
+range requests. The driver does not use them. Each scene is also published as WMTS map
+tiles, in RD New on the standard Dutch tile grid, as true colour (RGB) and false colour (IRG:
+near-infrared, red, green). The driver finds the scenes with the STAC search, then fetches
+only the 256 x 256 px tiles that cover the geohash, typically a handful per scene.
+
+These tiles are the portal's **8-bit display rendering**, stretched for viewing, not the
+11/12-bit bands or reflectance. They suit maps, visual checks, machine-learning inputs and
+rough indices (NDVI from `nir` and `red` is only indicative), not radiometric work.
+
+The images are **not open data**: register in the portal viewer ("Profiel" > "Registreren"),
+put the login in `cubesip.yaml` (section `satellietdataportaal`, `username` and `password`),
+and only use the files within the licence (organisations and persons established in the
+Netherlands). The login is sent only over https and only to the STAC API; the tiles come
+from the WMTS host without it (single-scene tiles are open). Some collections (RadarSat-2)
+need a separate access request in the portal; without it the driver says the account has no
+access.
+
+To list the collections and the tile layers of their scenes:
+
+```bash
+uv run python scripts/satellietdataportaal_catalogue.py
+uv run python scripts/satellietdataportaal_catalogue.py SuperView-NEO_Nederland --links
+```
+
+- `dataset`: the STAC collection id, per satellite and area, e.g. `SuperView-NEO_Nederland`,
+  `Pleiades-NEO_Nederland`, `SuperView-1_Nederland`, `SuperView-NEO3_Bonaire`.
+- `variables`: `red`, `green`, `blue` (RGB tiles) and `nir` (IRG tiles). Only the layers
+  needed are read: `["nir", "red"]` reads the IRG tiles only.
+- `time`: any date range. One time step per acquisition day (UTC); scenes of the same day are
+  joined, the first one (by item id) winning where they overlap. Scenes without the layer
+  needed are skipped, with a warning in `check`.
+- `options.level`: zoom level of the RD tile grid, 0-16. The pixel size is
+  3440.64 m / 2^level: 12 is 0.84 m, 13 is 0.42 m, 14 is 0.21 m. By default the coarsest
+  level at least as fine as the scene (14 for 30 cm scenes, 13 for 50 cm, 12 for 1.2 m).
+
+The output is uint8 in RD New, on the tile grid's own pixels (no resampling), 0 where no scene
+has data. The NetCDF attributes `source_items` and `source_layers` list the scenes and WMTS
+layers read. As for every driver, a cached file is reused for any request inside its period:
+scenes added to the portal later are only fetched with `run(req, force=True)`.
 
 ## Global Forest Watch: `gfw`
 

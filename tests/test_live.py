@@ -8,6 +8,7 @@ Run with -s to see the login link.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -191,6 +192,27 @@ STORM_WIND_PRESENT = (
     "https://data.4tu.nl/file/0ea98bdd-5772-4da8-ae97-99735e891aff/"
     "0b98c6f5-c7af-45bb-bb6e-dac53e1b8d55"
 )
+
+
+def test_satellietdataportaal(config, tmp_path: Path) -> None:
+    """Needs a portal login in cubesip.yaml and a collection id in $SDP_COLLECTION."""
+    collection = os.environ.get("SDP_COLLECTION")
+    if not collection or not config.satellietdataportaal.username:
+        pytest.skip("set satellietdataportaal.username/password and $SDP_COLLECTION")
+    cfg = _isolated(config, tmp_path)
+    request = {
+        "driver": "satellietdataportaal",
+        "dataset": collection,
+        "variables": ["red", "nir"],
+        "geohash": "u178kdc",
+        "time": {"start": "2025-04-01", "end": "2025-09-30"},
+        "target_dir": str(tmp_path),
+    }
+    report = cubesip.check(request, cfg)
+    assert report.ok, report.summary()
+    ds = cubesip.run(request, cfg).dataset
+    assert ds.sizes["time"] >= 1 and int((ds["red"] > 0).sum()) > 0
+    assert ds["red"].dims == ("time", "y", "x")
 
 
 def test_url_jrc_flood_depth(config, tmp_path: Path) -> None:

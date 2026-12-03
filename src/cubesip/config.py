@@ -1,4 +1,5 @@
-"""YAML configuration: credentials for the openEO back-ends / Earth Data Hub / GFW, the manifest
+"""YAML configuration: credentials for the openEO back-ends / Earth Data Hub / GFW /
+Satellietdataportaal, the manifest
 and the default data folder.
 
 The real file (``cubesip.yaml``) is git-ignored; ``cubesip.example.yaml`` is the template.
@@ -65,6 +66,14 @@ class GfwConfig(_Section):
     api_key: SecretStr | None = None
 
 
+class SatellietdataportaalConfig(_Section):
+    # STAC API of the Netherlands Space Office's Satellietdataportaal, and the portal account
+    # (https://www.satellietdataportaal.nl, "Profiel" > "Registreren" in the viewer).
+    url: str = "https://api.satellietdataportaal.nl/v2/stac/"
+    username: str | None = None
+    password: SecretStr | None = None
+
+
 class Config(_Section):
     manifest: Path
     # Folder for downloaded NetCDF files when a request does not give its own target_dir.
@@ -76,6 +85,9 @@ class Config(_Section):
     stac: StacConfig = Field(default_factory=StacConfig)
     earthdatahub: EarthDataHubConfig = Field(default_factory=EarthDataHubConfig)
     gfw: GfwConfig = Field(default_factory=GfwConfig)
+    satellietdataportaal: SatellietdataportaalConfig = Field(
+        default_factory=SatellietdataportaalConfig
+    )
 
 
 def find_config(path: str | Path | None = None) -> Path:
@@ -105,7 +117,14 @@ def load_config(path: str | Path | None = None) -> Config:
     config_path = find_config(path)
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
     # Empty strings in the template mean "not set".
-    for section in ("openeo", "cdse_federation", "stac", "earthdatahub", "gfw"):
+    for section in (
+        "openeo",
+        "cdse_federation",
+        "stac",
+        "earthdatahub",
+        "gfw",
+        "satellietdataportaal",
+    ):
         _drop_empty(raw.get(section))
     config = Config.model_validate(raw)
     config.manifest = _resolve(config.manifest, config_path.parent)

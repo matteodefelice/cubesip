@@ -56,3 +56,11 @@ gfw:
   # and create a key as described at https://data-api.globalforestwatch.org/#tag/Authentication
   # Can also be given as $GFW_API_KEY.
   api_key: ""
+
+# --- Satellietdataportaal ----------------------------------------------------------------
+satellietdataportaal:
+  # Account of https://www.satellietdataportaal.nl ("Profiel" > "Registreren" in the viewer).
+  # Not open data: only for organisations and persons established in the Netherlands.
+  url: https://api.satellietdataportaal.nl/v2/stac/
+  username: ""
+  password: ""
