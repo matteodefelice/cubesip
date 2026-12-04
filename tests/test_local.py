@@ -9,6 +9,7 @@ from conftest import UTM_CENTER, era5_like, static_like, utm_like
 
 import cubesip
 from cubesip import geohash as gh
+from cubesip import spatial
 from cubesip.config import Config
 from cubesip.drivers.local import LocalDriver, open_geotiff
 
@@ -106,6 +107,13 @@ def test_geotiff_end_to_end(config: Config, tmp_path: Path) -> None:
     assert result.manifest_rows[0]["crs"] == "EPSG:32630"
     assert set(result.dataset.data_vars) >= {"red", "nir"}
     assert result.dataset.sizes["x"] <= 15  # ~1.2 km cell at 100 m
+    # The CRS survives a cache hit that keeps only one band (grid_mapping is written).
+    result.dataset.close()
+    cached = cubesip.run({**request, "variables": ["red"]}, config)
+    assert cached.from_cache
+    assert spatial.native_crs(cached.dataset) == "EPSG:32630"
+    assert spatial.native_crs(cached.dataset[["red"]]) == "EPSG:32630"
+    cached.dataset.close()
 
 
 def test_missing_dataset(config: Config, tmp_path: Path) -> None:

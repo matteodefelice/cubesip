@@ -101,8 +101,10 @@ def write_netcdf(ds: xr.Dataset, path: Path, attrs: dict[str, str] | None = None
     previous = out.attrs.get("history")
     out.attrs["history"] = f"{previous}\n{history}" if previous else history
 
+    # An explicit encoding replaces the variable's own, so carry the kept keys (grid_mapping,
+    # which rioxarray stores there) along; otherwise the link to the CRS variable is lost.
     encoding = {
-        name: {"zlib": True, "complevel": 4}
+        name: {**var.encoding, "zlib": True, "complevel": 4}
         for name, var in out.data_vars.items()
         if var.ndim > 0 and var.dtype.kind in "biuf"
     }
