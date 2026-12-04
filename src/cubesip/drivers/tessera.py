@@ -30,9 +30,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import xarray as xr
-from pyproj import CRS
 
 from cubesip import spatial
+from cubesip.drivers._raster import MAX_IN_MEMORY_BYTES, grid_coords
 from cubesip.drivers.base import (
     DatasetInfo,
     DatasetNotFoundError,
@@ -48,8 +48,6 @@ log = logging.getLogger(__name__)
 VARIABLE = "embedding"
 PIXEL_M = 10.0
 BYTES_PER_VALUE = 4  # float32 after dequantisation
-# The whole cube is read into memory before writing; warn above this estimate.
-MAX_REQUEST_BYTES = 2_000_000_000
 INSTALL_HINT = "the tessera driver needs geotessera: pip install 'cubesip[tessera]'"
 
 
@@ -64,18 +62,12 @@ def _require_geotessera() -> None:
 class TesseraDriver(Driver):
     name = "tessera"
     supported_options = frozenset({"bands", "depth"})
+    max_request_bytes = MAX_IN_MEMORY_BYTES
 
     def __init__(self, config) -> None:
         """Set up the driver with an empty memory of stores already opened."""
         super().__init__(config)
         self._stores: dict[str, Any] = {}
-
-    @property
-    def max_request_bytes(self) -> int | None:
-        """Size above which the check warns, since the whole cube is held in memory before it is
-        written.
-        """
-        return MAX_REQUEST_BYTES
 
     def dataset_key(self, dataset: str) -> str:
         """Turn a store version such as 'v1.1' into the store's URL. A URL or an existing local path
@@ -96,16 +88,7 @@ class TesseraDriver(Driver):
         """
         super().validate(request)
         _require_geotessera()
-        time = request.time
-        if (
-            time is None
-            or (time.start.month, time.start.day) != (1, 1)
-            or (time.end.month, time.end.day) != (12, 31)
-        ):
-            raise ValueError(
-                "TESSERA embeddings are annual: give time as whole calendar years, "
-                "e.g. {'start': '2024-01-01', 'end': '2024-12-31'}"
-            )
+        self.require_whole_years(request, "TESSERA embeddings are annual")
         bands = request.options.get("bands")
         if bands is not None and not (
             isinstance(bands, list)
@@ -136,12 +119,6 @@ class TesseraDriver(Driver):
                 raise DatasetNotFoundError(f"TESSERA store not found: {key}") from exc
         return self._stores[key]
 
-    @staticmethod
-    def years(request: Request) -> list[int]:
-        """The calendar years covered by the request."""
-        assert request.time is not None  # validate() requires it
-        return list(range(request.time.start.year, request.time.end.year + 1))
-
     def channels(self, request: Request) -> list[int]:
         """The embedding channels the output will hold (all of them unless 'bands' is given),
         checked against what the store offers.
@@ -165,8 +142,9 @@ class TesseraDriver(Driver):
         """Check that the store has every requested year and the requested channels, and report the
         one available variable ('embedding') and the CRS.
         """
+        assert request.time is not None
         store = self.store(request)
-        missing_years = [y for y in self.years(request) if y not in store.years]
+        missing_years = [y for y in request.time.years() if y not in store.years]
         if missing_years:
             raise ValueError(
                 f"years {missing_years} not in the TESSERA store; available: {store.years}"
@@ -183,10 +161,11 @@ class TesseraDriver(Driver):
         """Estimate the download size: the pixels in the area (10 m each) times the channels times
         the years, at 4 bytes per value.
         """
+        assert request.time is not None
         box = spatial.to_native_bounds(request.bbox, zone_crs(request))
         nx = max(1, math.ceil((box.east - box.west) / PIXEL_M))
         ny = max(1, math.ceil((box.north - box.south) / PIXEL_M))
-        channels, years = len(self.channels(request)), len(self.years(request))
+        channels, years = len(self.channels(request)), len(request.time.years())
         return SizeEstimate(
             nbytes=nx * ny * channels * years * BYTES_PER_VALUE,
             method="estimate",
@@ -200,12 +179,14 @@ class TesseraDriver(Driver):
         dataset and save it as NetCDF. Raises an error if the grid differs between years, or if
         there is no data at all (e.g. open water).
         """
+        assert request.time is not None
+        years = request.time.years()
         store = self.store(request)
         channels = self.channels(request)
         depth = request.options.get("depth")
         box = request.bbox
         mosaics, grid = [], None
-        for year in self.years(request):
+        for year in years:
             log.info("TESSERA %s: reading %s for %d", store.url, request.geohash, year)
             mosaic, transform, crs = store.read_region(
                 (box.west, box.south, box.east, box.north), year, depth=depth
@@ -217,10 +198,10 @@ class TesseraDriver(Driver):
             mosaics.append(mosaic[..., channels])
         assert grid is not None
         transform, crs, _ = grid
-        ds = embedding_dataset(mosaics, self.years(request), transform, crs, channels)
+        ds = embedding_dataset(mosaics, years, transform, crs, channels)
         if not np.isfinite(ds[VARIABLE].values).any():
             raise EmptyResultError(
-                f"no TESSERA embedding at {request.geohash} for {self.years(request)} "
+                f"no TESSERA embedding at {request.geohash} for {years} "
                 "(open water or outside coverage)"
             )
         attrs = provenance_attrs(request, self.dataset_key(request.dataset), self.backend_url)
@@ -257,9 +238,7 @@ def embedding_dataset(
     height, width = data.shape[-2:]
     x = transform.c + transform.a * (np.arange(width) + 0.5)
     y = transform.f + transform.e * (np.arange(height) + 0.5)
-    crs_obj = CRS.from_user_input(crs)
-    grid_mapping = {**crs_obj.to_cf(), "spatial_ref": crs_obj.to_wkt()}
-    ds = xr.Dataset(
+    return xr.Dataset(
         {
             VARIABLE: (
                 ("time", "band", "y", "x"),
@@ -272,15 +251,16 @@ def embedding_dataset(
             )
         },
         coords={
-            "time": pd.to_datetime([f"{year}-01-01" for year in years]),
-            "band": np.asarray(channels, dtype="int16"),
-            "y": y,
-            "x": x,
-            "spatial_ref": ((), 0, grid_mapping),
+            "time": (
+                "time",
+                pd.to_datetime([f"{year}-01-01" for year in years]),
+                {"long_name": "embedding year (stamped on 1 January)"},
+            ),
+            "band": (
+                "band",
+                np.asarray(channels, dtype="int16"),
+                {"long_name": "embedding channel (zero-based)"},
+            ),
+            **grid_coords(x, y, crs),
         },
     )
-    ds["time"].attrs["long_name"] = "embedding year (stamped on 1 January)"
-    ds["band"].attrs["long_name"] = "embedding channel (zero-based)"
-    ds["x"].attrs.update(standard_name="projection_x_coordinate", units="m")
-    ds["y"].attrs.update(standard_name="projection_y_coordinate", units="m")
-    return ds

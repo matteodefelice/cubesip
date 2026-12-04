@@ -34,6 +34,7 @@ from urllib.parse import urlparse
 
 import xarray as xr
 
+from cubesip.drivers._raster import vsicurl
 from cubesip.drivers.base import DatasetNotFoundError, XarraySourceDriver
 from cubesip.request import Request
 
@@ -116,9 +117,8 @@ def gdal_path(url: str, member: str | None = None) -> str:
     """The GDAL virtual path of a remote file, or of a file inside a remote zip archive. The
     archive is put in braces so that URLs without a ``.zip`` extension work too.
     """
-    if member is None:
-        return f"/vsicurl/{url}"
-    return f"/vsizip/{{/vsicurl/{url}}}/{member}"
+    remote = vsicurl(url)
+    return remote if member is None else f"/vsizip/{{{remote}}}/{member}"
 
 
 class UrlDriver(XarraySourceDriver):

@@ -38,7 +38,6 @@ import logging
 import math
 import time
 from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -47,9 +46,15 @@ import numpy as np
 import pandas as pd
 import requests
 import xarray as xr
-from pyproj import CRS
 
 from cubesip import spatial
+from cubesip.drivers._raster import (
+    GDAL_HTTP_ENV,
+    MAX_IN_MEMORY_BYTES,
+    grid_coords,
+    read_parallel,
+    vsicurl,
+)
 from cubesip.drivers.base import (
     DatasetInfo,
     DatasetNotFoundError,
@@ -127,17 +132,7 @@ LONG_NAMES = {
     "blue": "blue reflectance (digital number)",
     "nir": "near-infrared reflectance (digital number)",
 }
-# The whole cube is held in memory before writing; warn above this estimate.
-MAX_REQUEST_BYTES = 2_000_000_000
-READ_WORKERS = 4
-GDAL_ENV = {
-    "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
-    "GDAL_HTTP_MULTIRANGE": "YES",
-    "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES": "YES",
-    "GDAL_HTTP_MAX_RETRY": "3",
-    "GDAL_HTTP_RETRY_DELAY": "2",
-    "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif",
-}
+GDAL_ENV = {**GDAL_HTTP_ENV, "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif"}
 
 
 @dataclass(frozen=True)
@@ -186,6 +181,7 @@ class Grid:
 class BeeldmateriaalDriver(Driver):
     name = "beeldmateriaal"
     supported_options = frozenset({"resolution"})
+    max_request_bytes = MAX_IN_MEMORY_BYTES
 
     def __init__(self, config) -> None:
         """Set up the driver with an empty memory of tile indexes already read."""
@@ -197,11 +193,6 @@ class BeeldmateriaalDriver(Driver):
         """The folder of the tile indexes on the Beeldmateriaal portal."""
         return INDEX_BASE
 
-    @property
-    def max_request_bytes(self) -> int | None:
-        """Size above which the check warns, since the whole cube is held in memory."""
-        return MAX_REQUEST_BYTES
-
     def dataset_key(self, dataset: str) -> str:
         """The dataset name in lower case without spaces."""
         return dataset.strip().lower()
@@ -212,16 +203,7 @@ class BeeldmateriaalDriver(Driver):
         """
         super().validate(request)
         mosaic(request)
-        time_ = request.time
-        if (
-            time_ is None
-            or (time_.start.month, time_.start.day) != (1, 1)
-            or (time_.end.month, time_.end.day) != (12, 31)
-        ):
-            raise ValueError(
-                "Beeldmateriaal orthophotos are flown once a year: give time as whole calendar "
-                "years, e.g. {'start': '2024-01-01', 'end': '2024-12-31'}"
-            )
+        self.require_whole_years(request, "Beeldmateriaal orthophotos are flown once a year")
         resolution(request)
 
     # -- index ------------------------------------------------------------------------
@@ -272,7 +254,8 @@ class BeeldmateriaalDriver(Driver):
         mosaic_ = mosaic(request)
         bounds = output_grid(request.bbox, resolution(request)).bounds
         area = (bounds[2] - bounds[0]) * (bounds[3] - bounds[1])
-        for year in years(request):
+        assert request.time is not None
+        for year in request.time.years():
             for product in products(request.variables):
                 covered = sum(t.overlap(bounds) for t in self.tiles(mosaic_, year, product))
                 if covered <= 0:
@@ -289,8 +272,9 @@ class BeeldmateriaalDriver(Driver):
 
     def estimate_size(self, request: Request) -> SizeEstimate:
         """Exact size of the output: pixels times variables times years, one byte per value."""
+        assert request.time is not None
         grid = output_grid(request.bbox, resolution(request))
-        n_vars, n_years = len(request.variables), len(years(request))
+        n_vars, n_years = len(request.variables), len(request.time.years())
         return SizeEstimate(
             nbytes=grid.width * grid.height * n_vars * n_years,
             method="exact",
@@ -306,13 +290,15 @@ class BeeldmateriaalDriver(Driver):
         """Read the requested window of every tile the geohash overlaps, for each year and each
         product needed, mosaic them on the output grid and save the result as NetCDF.
         """
+        assert request.time is not None
+        req_years = request.time.years()
         mosaic_ = mosaic(request)
         grid = output_grid(request.bbox, resolution(request))
         sources = band_sources(request.variables)
-        shape = (len(years(request)), grid.height, grid.width)
+        shape = (len(req_years), grid.height, grid.width)
         data = {v: np.zeros(shape, "uint8") for v in sources}
         used: list[str] = []
-        for t, year in enumerate(years(request)):
+        for t, year in enumerate(req_years):
             for product, wanted in group_by_product(sources).items():
                 index = self.tiles(mosaic_, year, product)
                 tiles = [tile for tile in index if tile.overlap(grid.bounds) > 0]
@@ -331,7 +317,7 @@ class BeeldmateriaalDriver(Driver):
                     used.append(tile.url)
         if not used:
             raise EmptyResultError(f"no Beeldmateriaal tiles at {request.geohash}")
-        ds = orthophoto_dataset(data, years(request), grid, mosaic_)
+        ds = orthophoto_dataset(data, req_years, grid, mosaic_)
         attrs = provenance_attrs(request, self.dataset_key(request.dataset), self.backend_url)
         attrs["source_tiles"] = "\n".join(sorted(set(used)))
         attrs["license"] = "CC BY 4.0, Beeldmateriaal Nederland (https://www.beeldmateriaal.nl)"
@@ -350,12 +336,6 @@ def mosaic(request: Request) -> Mosaic:
             f"unknown beeldmateriaal dataset {request.dataset!r}; available: {available}"
         )
     return MOSAICS[key]
-
-
-def years(request: Request) -> list[int]:
-    """The calendar years covered by the request."""
-    assert request.time is not None  # validate() requires it
-    return list(range(request.time.start.year, request.time.end.year + 1))
 
 
 def resolution(request: Request) -> float:
@@ -458,8 +438,7 @@ def read_tiles(tiles: list[Tile], grid: Grid, bands: list[int]):
     def read_one(tile: Tile):
         (rows, cols), (west, south, east, north) = tile_slices(tile, grid)
         shape = (len(bands), rows.stop - rows.start, cols.stop - cols.start)
-        path = f"/vsicurl/{tile.url}" if "://" in tile.url else tile.url
-        with rasterio.Env(**GDAL_ENV), rasterio.open(path) as src:
+        with rasterio.Env(**GDAL_ENV), rasterio.open(vsicurl(tile.url)) as src:
             window = from_bounds(west, south, east, north, src.transform)
             same = math.isclose(src.res[0], grid.resolution, rel_tol=1e-6)
             block = src.read(
@@ -470,10 +449,7 @@ def read_tiles(tiles: list[Tile], grid: Grid, bands: list[int]):
             )
         return tile, block, (rows, cols)
 
-    if not tiles:
-        return
-    with ThreadPoolExecutor(max_workers=min(READ_WORKERS, len(tiles))) as pool:
-        yield from pool.map(read_one, tiles)
+    yield from read_parallel(read_one, tiles)
 
 
 def orthophoto_dataset(
@@ -485,8 +461,6 @@ def orthophoto_dataset(
     res = grid.resolution
     x = grid.west + res * (np.arange(grid.width) + 0.5)
     y = grid.north - res * (np.arange(grid.height) + 0.5)
-    crs = CRS.from_user_input(CRS_RD)
-    grid_mapping = {**crs.to_cf(), "spatial_ref": crs.to_wkt()}
     ds = xr.Dataset(
         {
             name: (
@@ -502,15 +476,14 @@ def orthophoto_dataset(
             for name, values in data.items()
         },
         coords={
-            "time": pd.to_datetime([f"{year}-01-01" for year in years_]),
-            "y": y,
-            "x": x,
-            "spatial_ref": ((), 0, grid_mapping),
+            "time": (
+                "time",
+                pd.to_datetime([f"{year}-01-01" for year in years_]),
+                {"long_name": f"flight year ({mosaic_.season} flight, stamped on 1 January)"},
+            ),
+            **grid_coords(x, y, CRS_RD),
         },
     )
-    ds["time"].attrs["long_name"] = f"flight year ({mosaic_.season} flight, stamped on 1 January)"
-    ds["x"].attrs.update(standard_name="projection_x_coordinate", units="m")
-    ds["y"].attrs.update(standard_name="projection_y_coordinate", units="m")
     ds.attrs["beeldmateriaal_mosaic"] = f"{mosaic_.name}: {mosaic_.description}"
     return ds
 

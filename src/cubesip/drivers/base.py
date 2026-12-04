@@ -79,10 +79,21 @@ class Driver(ABC):
                 f"options not supported by the {self.name} driver: {unknown} (supported: {allowed})"
             )
 
-    @property
-    def max_request_bytes(self) -> int | None:
-        """Download size above which the check warns (None: no limit)."""
-        return None
+    def require_static(self, request: Request, reason: str) -> None:
+        """Refuse a request with a time range for a static dataset."""
+        if request.time is not None:
+            raise ValueError(f"{reason}: use time=null in the request")
+
+    def require_whole_years(self, request: Request, reason: str) -> list[int]:
+        """Refuse a request whose time is not whole calendar years; return the years."""
+        if request.time is None or not request.time.is_whole_years:
+            raise ValueError(
+                f"{reason}: give time as whole calendar years, "
+                "e.g. {'start': '2024-01-01', 'end': '2024-12-31'}"
+            )
+        return request.time.years()
+
+    max_request_bytes: int | None = None  # Download size above which check warns (None: no limit).
 
     @abstractmethod
     def describe(self, request: Request) -> DatasetInfo:

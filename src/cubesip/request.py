@@ -56,6 +56,18 @@ class TimeRange(BaseModel):
         """True if this time range includes every day of the other one."""
         return self.start <= other.start and self.end >= other.end
 
+    @property
+    def is_whole_years(self) -> bool:
+        """True when the range starts on 1 January and ends on 31 December."""
+        return (self.start.month, self.start.day) == (1, 1) and (
+            self.end.month,
+            self.end.day,
+        ) == (12, 31)
+
+    def years(self) -> list[int]:
+        """The calendar years spanned by the range (inclusive)."""
+        return list(range(self.start.year, self.end.year + 1))
+
 
 class Request(BaseModel):
     """A data request for one dataset, one geohash cell and an optional time range."""

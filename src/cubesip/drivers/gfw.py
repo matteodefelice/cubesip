@@ -37,7 +37,6 @@ import logging
 import math
 import os
 import re
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -45,8 +44,14 @@ from typing import Any
 import numpy as np
 import requests
 import xarray as xr
-from pyproj import CRS
 
+from cubesip.drivers._raster import (
+    GDAL_HTTP_ENV,
+    MAX_IN_MEMORY_BYTES,
+    grid_coords,
+    read_parallel,
+    vsicurl,
+)
 from cubesip.drivers.base import (
     DatasetInfo,
     DatasetNotFoundError,
@@ -64,19 +69,9 @@ API_URL = "https://data-api.globalforestwatch.org"
 API_KEY_ENV = "GFW_API_KEY"
 CRS_LATLON = "EPSG:4326"
 TIMEOUT_S = 120
-# The whole cube is held in memory before writing; warn above this estimate.
-MAX_REQUEST_BYTES = 2_000_000_000
-READ_WORKERS = 4
 DEFAULT_GRID = "10/40000"
-GDAL_ENV = {
-    "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
-    # Signed S3 URLs are valid for GET only: a HEAD request would be refused.
-    "CPL_VSIL_CURL_USE_HEAD": "NO",
-    "GDAL_HTTP_MULTIRANGE": "YES",
-    "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES": "YES",
-    "GDAL_HTTP_MAX_RETRY": "3",
-    "GDAL_HTTP_RETRY_DELAY": "2",
-}
+# Signed S3 URLs are valid for GET only: a HEAD request would be refused.
+GDAL_ENV = {**GDAL_HTTP_ENV, "CPL_VSIL_CURL_USE_HEAD": "NO"}
 # A raster tile set's URI: .../raster/epsg-4326/<grid>/<pixel meaning>/geotiff/{tile_id}.tif
 _TILE_SET_URI = re.compile(r"/raster/epsg-4326/(\d+/\d+)/([^/]+)/geotiff/\{tile_id\}\.tif$")
 _GRID = re.compile(r"^(\d+)/(\d+)$")
@@ -151,6 +146,7 @@ class Grid:
 class GfwDriver(Driver):
     name = "gfw"
     supported_options = frozenset({"grid", "decode"})
+    max_request_bytes = MAX_IN_MEMORY_BYTES
 
     def __init__(self, config) -> None:
         """Set up the driver with empty memories of resolved versions, tile sets and tiles."""
@@ -165,11 +161,6 @@ class GfwDriver(Driver):
     def backend_url(self) -> str:
         """The GFW Data API."""
         return API_URL
-
-    @property
-    def max_request_bytes(self) -> int | None:
-        """Size above which the check warns, since the whole cube is held in memory."""
-        return MAX_REQUEST_BYTES
 
     def api_key(self) -> str:
         """The GFW API key from the config (``gfw.api_key``) or ``$GFW_API_KEY``. Raises
@@ -209,11 +200,10 @@ class GfwDriver(Driver):
         """
         super().validate(request)
         split_dataset(request.dataset)
-        if request.time is not None:
-            raise ValueError(
-                "GFW layers are static maps (dates such as the loss year are pixel values): "
-                "use time=null in the request"
-            )
+        self.require_static(
+            request,
+            "GFW layers are static maps (dates such as the loss year are pixel values)",
+        )
         grid = request.options.get("grid")
         if grid is not None:
             grid_resolution(grid)
@@ -503,12 +493,7 @@ def latlon_coords(grid: Grid) -> dict[str, Any]:
     """Pixel-centre latitude and longitude, and the CRS as a grid-mapping coordinate."""
     lon = -180 + grid.res * (np.arange(grid.col0, grid.col1) + 0.5)
     lat = 90 - grid.res * (np.arange(grid.row0, grid.row1) + 0.5)
-    crs = CRS.from_user_input(CRS_LATLON)
-    return {
-        "lat": ("lat", lat, {"standard_name": "latitude", "units": "degrees_north"}),
-        "lon": ("lon", lon, {"standard_name": "longitude", "units": "degrees_east"}),
-        "spatial_ref": ((), 0, {**crs.to_cf(), "spatial_ref": crs.to_wkt()}),
-    }
+    return grid_coords(lon, lat, CRS_LATLON)
 
 
 def read_tiles(tiles: list[Tile], grid: Grid, locate):
@@ -520,17 +505,12 @@ def read_tiles(tiles: list[Tile], grid: Grid, locate):
 
     def read_one(tile: Tile):
         (rows, cols), (row_off, col_off), _ = tile_pixels(tile, grid)
-        location = locate(tile)
-        path = f"/vsicurl/{location}" if "://" in location else location
         window = Window(col_off, row_off, cols.stop - cols.start, rows.stop - rows.start)
-        with rasterio.Env(**GDAL_ENV), rasterio.open(path) as src:
+        with rasterio.Env(**GDAL_ENV), rasterio.open(vsicurl(locate(tile))) as src:
             block = src.read(1, window=window)
         return tile, block, (rows, cols)
 
-    if not tiles:
-        return
-    with ThreadPoolExecutor(max_workers=min(READ_WORKERS, len(tiles))) as pool:
-        yield from pool.map(read_one, tiles)
+    yield from read_parallel(read_one, tiles)
 
 
 # -- values -------------------------------------------------------------------------------

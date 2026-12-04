@@ -43,7 +43,6 @@ from __future__ import annotations
 
 import logging
 import math
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -51,6 +50,13 @@ from typing import Any
 import numpy as np
 import xarray as xr
 
+from cubesip.drivers._raster import (
+    GDAL_HTTP_ENV,
+    MAX_IN_MEMORY_BYTES,
+    grid_coords,
+    read_parallel,
+    vsicurl,
+)
 from cubesip.drivers.base import (
     DatasetInfo,
     DatasetNotFoundError,
@@ -70,19 +76,8 @@ CITATION = (
     'Ward, P.J., H.C. Winsemius, S. Kuzma, et al. 2020. "Aqueduct Floods Methodology." '
     "Technical Note. Washington, D.C.: World Resources Institute."
 )
-# The whole cube is held in memory before writing; warn above this estimate.
-MAX_REQUEST_BYTES = 2_000_000_000
-READ_WORKERS = 4
-GDAL_ENV = {
-    # The server answers 403 for missing files: without these, GDAL asks for some 30 sidecar
-    # files (.aux.xml, .msk, _metadata.xml...) on every open.
-    "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
-    "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif",
-    "GDAL_HTTP_MULTIRANGE": "YES",
-    "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES": "YES",
-    "GDAL_HTTP_MAX_RETRY": "3",
-    "GDAL_HTTP_RETRY_DELAY": "2",
-}
+# The server answers 403 for missing files: without ALLOWED_EXTENSIONS, GDAL probes ~30 sidecars.
+GDAL_ENV = {**GDAL_HTTP_ENV, "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif"}
 
 RIVERINE, COASTAL = "riverine", "coastal"
 HISTORICAL = "historical"
@@ -271,17 +266,10 @@ class Grid:
 
     def coords(self) -> dict[str, Any]:
         """Pixel-centre latitude and longitude, and the CRS as a grid-mapping coordinate."""
-        from pyproj import CRS
-
         t = self.transform
         lon = t.c + t.a * (np.arange(self.col0, self.col1) + 0.5)
         lat = t.f + t.e * (np.arange(self.row0, self.row1) + 0.5)
-        crs = CRS.from_user_input(self.crs)
-        return {
-            "lat": ("lat", lat, {"standard_name": "latitude", "units": "degrees_north"}),
-            "lon": ("lon", lon, {"standard_name": "longitude", "units": "degrees_east"}),
-            "spatial_ref": ((), 0, {**crs.to_cf(), "spatial_ref": crs.to_wkt()}),
-        }
+        return grid_coords(lon, lat, self.crs)
 
 
 def cell_grid(box: BBox, transform, width: int, height: int, crs: str) -> Grid:
@@ -317,6 +305,7 @@ class MapInfo:
 
 class AqueductDriver(Driver):
     name = "aqueduct"
+    max_request_bytes = MAX_IN_MEMORY_BYTES
 
     def __init__(self, config) -> None:
         """Set up the driver with an empty memory of map headers already read."""
@@ -327,11 +316,6 @@ class AqueductDriver(Driver):
     def backend_url(self) -> str:
         """The folder the maps are served from."""
         return BASE_URL
-
-    @property
-    def max_request_bytes(self) -> int | None:
-        """Size above which the check warns, since the whole cube is held in memory."""
-        return MAX_REQUEST_BYTES
 
     def dataset_key(self, dataset: str) -> str:
         """The canonical name of the map set, e.g. ``coastal/rcp8p5/wtsub/2050/p95``."""
@@ -349,11 +333,11 @@ class AqueductDriver(Driver):
         maps = parse_dataset(request.dataset)
         for variable in request.variables:
             return_period(variable)
-        if request.time is not None:
-            raise ValueError(
-                "Aqueduct flood maps are static (the year is part of the dataset, e.g. "
-                "riverine/rcp8p5/NorESM1-M/2050): use time=null in the request"
-            )
+        self.require_static(
+            request,
+            "Aqueduct flood maps are static (the year is part of the dataset, e.g. "
+            "riverine/rcp8p5/NorESM1-M/2050)",
+        )
         unknown = [v for v in request.variables if v not in maps.variables]
         if unknown:
             raise ValueError(
@@ -362,8 +346,7 @@ class AqueductDriver(Driver):
 
     def location(self, file_name: str) -> str:
         """Where GDAL reads a map from: /vsicurl/ for a URL, the path itself otherwise."""
-        base = self.backend_url.rstrip("/")
-        return f"/vsicurl/{base}/{file_name}" if "://" in base else f"{base}/{file_name}"
+        return vsicurl(f"{self.backend_url.rstrip('/')}/{file_name}")
 
     def header(self, file_name: str) -> MapInfo:
         """Grid, CRS and nodata of one map, read from its header (one small range request).
@@ -426,10 +409,8 @@ class AqueductDriver(Driver):
             grid.height,
             request.geohash,
         )
-        with ThreadPoolExecutor(max_workers=min(READ_WORKERS, len(files))) as pool:
-            blocks = dict(
-                zip(files, pool.map(lambda f: self.read(f, grid), files.values()), strict=True)
-            )
+        read_blocks = read_parallel(lambda f: self.read(f, grid), list(files.values()))
+        blocks = dict(zip(files, read_blocks, strict=True))
         variables = {
             v: depth_array(blocks[v], return_period(v), files[v]) for v in request.variables
         }
