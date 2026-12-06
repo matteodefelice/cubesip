@@ -3,7 +3,7 @@
 Retrieve remote sensing and climate data for a site or region, addressed by a
 [geohash](https://en.wikipedia.org/wiki/Geohash), from openEO back-ends, any STAC catalogue,
 Earth Data Hub, TESSERA embeddings, Dutch 8 cm aerial orthophotos, Global Forest Watch
-layers, WRI Aqueduct flood hazard maps, single files on a web server (e.g. global hazard maps) or local Zarr/NetCDF/GeoTIFF,
+layers, WRI Aqueduct flood hazard maps, Copernicus Global Flood Monitoring, single files on a web server (e.g. global hazard maps) or local Zarr/NetCDF/GeoTIFF,
 with a shared CSV manifest that avoids downloading the same data twice.
 
 See [plan.MD](plan.MD) for the goals and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for
@@ -99,6 +99,11 @@ first run takes about a minute.
 uv run --group examples python examples/aqueduct_floods.py
 ```
 
+[examples/gfm_valencia_floods_2024.ipynb](examples/gfm_valencia_floods_2024.ipynb) uses the
+`gfm` driver to follow the October 2024 floods south of Valencia in Copernicus Global Flood
+Monitoring: flooded area per Sentinel-1 pass, the largest flood and how often each pixel was
+flooded. No account is needed; the first run takes under a minute.
+
 [examples/forest_loss.py](examples/forest_loss.py) reads three Global Forest Watch layers
 with the `gfw` driver for a 5 x 5 km cell in Rondonia (Brazil): tree cover density in 2000,
 the year of tree cover loss and the integrated deforestation alerts. It sums the loss in
@@ -174,7 +179,8 @@ from: `openeo` and `cdse_federation` (openEO collections), `stac` (any STAC coll
 openEO), `edh` (Earth Data Hub), `tessera` (TESSERA embeddings), `beeldmateriaal` (8 or 25 cm
 RGB and near-infrared aerial orthophotos of the Netherlands, as in PDOK Luchtfoto), `gfw`
 (Global Forest Watch raster layers), `aqueduct` (WRI Aqueduct Floods riverine and coastal
-flood depth per return period, today and under RCP 4.5 / 8.5), `url`
+flood depth per return period, today and under RCP 4.5 / 8.5), `gfm` (Copernicus Global
+Flood Monitoring: Sentinel-1 flood extent per pass), `url`
 (one GeoTIFF, NetCDF or Zarr on a web server, also a GeoTIFF inside a remote zip) and
 `local` (Zarr, NetCDF, GeoTIFF). See [docs/drivers.md](docs/drivers.md) for what each one
 needs, how to filter scenes, and which filter operators the back-ends accept.

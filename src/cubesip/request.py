@@ -25,6 +25,7 @@ DriverName = Literal[
     "beeldmateriaal",
     "gfw",
     "aqueduct",
+    "gfm",
     "url",
     "local",
 ]
@@ -82,6 +83,7 @@ class Request(BaseModel):
         "'beeldmateriaal' (Dutch 8 or 25 cm aerial orthophotos, RGB + near-infrared), "
         "'gfw' (Global Forest Watch raster layers: tree cover loss, alerts...), "
         "'aqueduct' (WRI Aqueduct Floods riverine and coastal flood depth per return period), "
+        "'gfm' (Copernicus Global Flood Monitoring: Sentinel-1 flood extent per pass), "
         "'url' (one GeoTIFF/NetCDF/Zarr on a web server, e.g. a global hazard map), "
         "'local' (Zarr/NetCDF/GeoTIFF on disk)."
     )
@@ -96,6 +98,7 @@ class Request(BaseModel):
         "or umd_tree_cover_loss/v1.12); "
         "aqueduct: <riverine|coastal>/<scenario>/... (e.g. riverine/rcp8p5/NorESM1-M/2050 or "
         "coastal/historical/nosub; variables are return periods, e.g. rp100); "
+        "gfm: GFM (variables are layers, e.g. ensemble_flood_extent, exclusion_mask); "
         "url: http(s) URL of the file or store, or <zip URL>!<GeoTIFF inside the zip>; "
         "local: path to the store/file.",
     )

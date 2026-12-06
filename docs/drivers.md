@@ -13,6 +13,7 @@ from. To add a new source, see [writing-a-driver.md](writing-a-driver.md).
 | `beeldmateriaal` | `ortho_hr` (8 cm, spring) or `ortho_lr` (25 cm, summer) | [Beeldmateriaal Nederland](https://www.beeldmateriaal.nl/dataroom) aerial orthophotos of the Netherlands (RGB and near-infrared), the open-data GeoTIFF tiles behind PDOK Luchtfoto RGB / CIR, read window by window over HTTP | none |
 | `gfw` | GFW Data API dataset id, optionally with a version, e.g. `umd_tree_cover_loss` or `umd_tree_cover_loss/v1.12` | [Global Forest Watch](https://www.globalforestwatch.org) raster layers (tree cover loss, tree cover density, integrated deforestation alerts, primary forests, forest carbon...), read window by window from the 10° GeoTIFF tiles behind the [GFW Data API](https://data-api.globalforestwatch.org) | `gfw` (API key) |
 | `aqueduct` | flood type and scenario, e.g. `riverine/rcp8p5/NorESM1-M/2050` or `coastal/historical/nosub` | [WRI Aqueduct Floods hazard maps](https://datasets.wri.org/datasets/aqueduct-floods-hazard-maps) v2: global riverine and coastal inundation depth (~1 km) per return period, read window by window from the GeoTIFFs on `aqueduct.wridata.org` | none |
+| `gfm` | `GFM` | [Copernicus Global Flood Monitoring](https://global-flood.emergency.copernicus.eu/): Sentinel-1 flood and water extent, likelihood, exclusion mask and advisory flags at 20 m, one time step per Sentinel-1 pass, read window by window from the cloud-optimised GeoTIFFs listed in [EODC's public STAC catalogue](https://stac.eodc.eu/api/v1/collections/GFM) | none |
 | `url` | `http(s)` URL of a GeoTIFF/COG, NetCDF or Zarr store, or `<zip URL>!<GeoTIFF inside the zip>` | one file on a web server, read with HTTP range requests (GDAL `/vsicurl/` and `/vsizip/`, netCDF-C byte-range mode, Zarr over HTTP); meant for global hazard and exposure maps such as those in the [Climate Risk STAC](https://climate-risk-data.github.io/climate-risk-stac/) | none |
 | `local` | path to a Zarr store, NetCDF or GeoTIFF | the local file system, read with xarray | none |
 
@@ -327,6 +328,67 @@ depth = result.dataset["rp100"]  # float32 (lat, lon), metres
 for two Dutch sites: coastal floods around Rotterdam today and in 2080 under RCP 8.5 (at three
 sea-level rise percentiles), and river floods near Nijmegen at baseline and in 2050 for each
 of the five GCMs.
+
+## Copernicus Global Flood Monitoring: `gfm`
+
+The [Global Flood Monitoring](https://global-flood.emergency.copernicus.eu/) (GFM) service of
+the Copernicus Emergency Management Service maps floods worldwide from every Sentinel-1 IW
+GRD acquisition, in near real time and back to 2015, as the ensemble of three algorithms
+(DLR, LIST and TU Wien). EODC publishes the outputs in its public STAC catalogue, collection
+[`GFM`](https://stac.eodc.eu/api/v1/collections/GFM): one item per Sentinel-1 scene and
+Equi7Grid tile (300 x 300 km), with one cloud-optimised GeoTIFF per layer. No account is
+needed. The driver searches the items over the geohash and the period, and reads only the
+cell's window of each GeoTIFF.
+
+```python
+result = cubesip.run(
+    {
+        "driver": "gfm",
+        "dataset": "GFM",
+        "variables": ["ensemble_flood_extent", "exclusion_mask", "reference_water_mask"],
+        "geohash": "ezp8",  # south of Valencia
+        "time": {"start": "2024-10-20", "end": "2024-11-17"},
+        "target_dir": "./data",
+    }
+)
+flood = result.dataset["ensemble_flood_extent"]  # uint8 (time, y, x): 0 no, 1 flood, 255 nodata
+```
+
+| Variable | What it is | Values |
+|---|---|---|
+| `ensemble_flood_extent` | observed flood extent (water that is not normally there) | 0 no, 1 yes |
+| `ensemble_water_extent` | all observed water, including normal water | 0 no, 1 yes |
+| `ensemble_likelihood` | likelihood of the flood classification | 0-100 |
+| `exclusion_mask` | where floods cannot be detected (radar shadow, steep slopes, dense urban areas...) | 0 no, 1 excluded |
+| `advisory_flags` | conditions that make the result less reliable | 0 none |
+| `reference_water_mask` | normal water, from Sentinel-1 2017-2021; no time dimension | 0, 1, 2 seen |
+| `dlr_*`, `list_*`, `tuw_*` (`flood_extent`, `likelihood`) | each algorithm's own output | as above |
+
+- **Time steps**: one per Sentinel-1 pass over the cell. The scenes of one pass (about 25 s
+  apart) are merged, and the step is stamped with the first acquisition time (UTC). Passes
+  whose scenes only touch the Equi7 tile, with no valid pixel in the cell, are dropped, so
+  `check` gives an upper bound on size. When no pass has valid pixels, `run` raises
+  `EmptyResultError`.
+- **Static mask**: `reference_water_mask` is written without a time dimension. Asked for
+  alone, it takes `time: null`.
+- **Values** are kept as published, `uint8`, with 255 for nodata (not observed in that
+  pass, or sea). 255 is recorded in the attribute `gfm_nodata`, not as `_FillValue`, so the
+  layers stay integers when read back. Where `exclusion_mask` is 1, a 0 in the flood extent
+  means *unknown*, not *dry*. The meaning of the likelihood, advisory-flag and
+  reference-water codes is in the [GFM product documentation](https://extwiki.eodc.eu/en/GFM).
+  The values shown above were checked on the data; the codes of the flags and the reference
+  water mask were not.
+- **Grid**: the Equi7Grid of the continent (an azimuthal equidistant projection, e.g.
+  Europe, EPSG:27704), 20 m pixels aligned with the tiles. When a cell lies on the border of
+  two continental grids, the one whose tiles cover most of it is used, and `check` names the
+  other. The items read are listed in the NetCDF attribute `source_items`.
+- **Size**: a level-4 cell (~39 x 20 km) is about 1750 x 1430 pixels, 2.5 MB per layer and
+  pass before compression; four weeks over Valencia (9 passes with data, 3 layers) gave a
+  2 MB NetCDF in under a minute.
+
+[examples/gfm_valencia_floods_2024.ipynb](../examples/gfm_valencia_floods_2024.ipynb) maps
+the October 2024 floods south of Valencia: flooded area per pass, the largest flood and how
+often each pixel was flooded.
 
 ## Files on a web server: `url`
 

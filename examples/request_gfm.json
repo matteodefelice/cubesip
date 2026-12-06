@@ -1,0 +1,8 @@
+{
+  "driver": "gfm",
+  "dataset": "GFM",
+  "variables": ["ensemble_flood_extent", "exclusion_mask", "reference_water_mask"],
+  "geohash": "ezp8",
+  "time": {"start": "2024-10-20", "end": "2024-11-17"},
+  "target_dir": "./data"
+}

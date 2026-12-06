@@ -252,3 +252,28 @@ def test_aqueduct_coastal_and_riverine(config, tmp_path: Path) -> None:
         {**request, "dataset": "riverine/rcp8p5/NorESM1-M/2050", "variables": ["rp100"]}, cfg
     )
     assert float(river.dataset["rp100"].max()) > 0
+
+
+def test_gfm_valencia_flood(config, tmp_path: Path) -> None:
+    """Copernicus Global Flood Monitoring over Valencia, the October 2024 floods: public STAC
+    and GeoTIFFs at EODC, no credentials needed.
+    """
+    cfg = _isolated(config, tmp_path)
+    request = {
+        "driver": "gfm",
+        "dataset": "GFM",
+        "variables": ["ensemble_flood_extent", "exclusion_mask", "reference_water_mask"],
+        "geohash": "ezp8q",
+        "time": {"start": "2024-10-25", "end": "2024-11-10"},
+        "target_dir": str(tmp_path),
+    }
+    report = cubesip.check(request, cfg)
+    assert report.ok, report.summary()
+    result = cubesip.run(request, cfg)
+    ds = result.dataset
+    assert ds.sizes["time"] >= 2
+    assert float(ds["x"][1] - ds["x"][0]) == pytest.approx(20)
+    assert int((ds["ensemble_flood_extent"] == 1).sum()) > 0
+    assert ds["reference_water_mask"].dims == ("y", "x")
+    assert result.manifest_rows[0]["crs"] == "EPSG:27704"
+    assert cubesip.run({**request, "geohash": "ezp8qk"}, cfg).from_cache
