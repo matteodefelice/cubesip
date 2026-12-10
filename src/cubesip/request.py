@@ -15,6 +15,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from cubesip import geohash as gh
+from cubesip.azure_storage import is_azure_uri, split_uri
 
 DriverName = Literal[
     "openeo",
@@ -109,16 +110,17 @@ class Request(BaseModel):
     time: TimeRange | None = Field(
         default=None, description="Days to retrieve (inclusive); null for static datasets."
     )
-    target_dir: Path | None = Field(
+    target_dir: Path | str | None = Field(
         default=None,
-        description="Local directory where the NetCDF output is written; when left out, the "
-        "data_dir set in the config file is used.",
+        description="Directory where the NetCDF output is written: a local folder, or "
+        "az://<container>/<folder> to upload it to the Azure Storage account set in the "
+        "config file; when left out, the data_dir set in the config file is used.",
     )
     stage_locally: bool = Field(
         default=False,
         description="Databricks: write the NetCDF to a local temporary directory (e.g. /tmp) "
         "first, then move it to target_dir with dbutils.fs.mv. Needed for Unity Catalog "
-        "volumes, which xarray cannot write to directly.",
+        "volumes, which xarray cannot write to directly. Not needed for az:// targets.",
     )
     options: dict[str, Any] = Field(
         default_factory=dict,
@@ -132,6 +134,19 @@ class Request(BaseModel):
     def _valid_geohash(cls, value: str) -> str:
         """Check that the geohash is well formed, and store it in lower case without spaces."""
         return gh.validate(value)
+
+    @field_validator("target_dir")
+    @classmethod
+    def _local_or_azure(cls, value: Path | str | None) -> Path | str | None:
+        """Keep an az:// address as text (a path would mangle its '//'), checking it names a
+        container; anything else is a local folder.
+        """
+        if value is None:
+            return None
+        if is_azure_uri(value):
+            container, folder = split_uri(str(value))
+            return f"az://{container}/{folder}".rstrip("/")
+        return Path(value)
 
     @field_validator("variables")
     @classmethod

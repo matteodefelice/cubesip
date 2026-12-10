@@ -18,7 +18,9 @@ uv run pytest
 ```
 
 The `tessera` driver needs the optional `tessera` extra (geotessera, Python 3.12+):
-`uv sync --extra tessera`, or `pip install 'cubesip[tessera]'`.
+`uv sync --extra tessera`, or `pip install 'cubesip[tessera]'`. Writing to Azure Blob
+Storage needs the `azure` extra (`pip install 'cubesip[azure]'`, see
+[Azure Blob Storage](#azure-blob-storage)).
 
 If the project folder is synced (OneDrive, Dropbox...), keep the virtual environment outside
 it, e.g. `export UV_PROJECT_ENVIRONMENT=~/.venvs/cubesip` before `uv sync`.
@@ -197,7 +199,7 @@ Request documents follow [schemas/request.schema.json](schemas/request.schema.js
 | `variables` | bands / variables to retrieve |
 | `geohash` | area of interest (the geohash cell) |
 | `time` | `{"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}`, both days included; `null` for static data |
-| `target_dir` | optional: where the NetCDF is written; when left out, `data_dir` from `cubesip.yaml` is used |
+| `target_dir` | optional: where the NetCDF is written, a local folder or `az://<container>/<folder>` (see [Azure Blob Storage](#azure-blob-storage)); when left out, `data_dir` from `cubesip.yaml` is used |
 | `stage_locally` | optional, default `false`. On Databricks, set it to `true` when the target is a Unity Catalog volume (`/Volumes/...`): the NetCDF is written to a local temporary directory (e.g. `/tmp`) and then moved to the target with `dbutils.fs.mv`, since xarray cannot write to volumes directly |
 | `options` | `openeo`, `cdse_federation`, `stac`: `max_cloud_cover`, `properties` (`{"platform": {"eq": "landsat-9"}}`; CDSE accepts only `eq`, `lte` and `gte`, see [docs/drivers.md](docs/drivers.md#which-operators-work)); `tessera`: `bands`, `depth`; `beeldmateriaal`: `resolution` |
 
@@ -216,6 +218,28 @@ reusing files from the old one. Rows written before cubesip recorded the back-en
 empty; they are still reused, and `check()` warns that their back-end is assumed. A
 manifest from an older version gets the new `backend` column the next time a row is added.
 
+### Azure Blob Storage
+
+A request can write its NetCDF to Azure Blob Storage instead of a local folder:
+
+```json
+"target_dir": "az://test/my_folder"
+```
+
+The file is written to a local temporary folder, uploaded to container `test` as
+`my_folder/<file>.nc` (replacing a blob of the same name), and recorded in the manifest as
+`az://test/my_folder/<file>.nc`. One storage account is assumed: set `azure.account` and
+`azure.key` in `cubesip.yaml` (or `$AZURE_STORAGE_ACCOUNT` / `$AZURE_STORAGE_KEY`), and
+install the extra with `pip install 'cubesip[azure]'`.
+
+xarray opens local files, so a local copy of every file written to or served from Azure is
+kept in `azure.cache_dir` (default `<data_dir>/_azure/<container>/<folder>/`);
+`result.path` is that copy and `result.uri` the `az://` address. A cache hit checks that the
+blob still exists and downloads it when the local copy is missing or has a different size.
+The manifest itself stays a local file. Without Azure credentials, `az://` files in the
+manifest are not reused, and `find_missing()` / `prune()` leave them alone. `stage_locally` is
+not needed for `az://` targets.
+
 ### Managing the manifest
 
 `cubesip.manifest.Manifest` has helpers for looking after the manifest set in `cubesip.yaml`:
@@ -224,7 +248,7 @@ manifest from an older version gets the new `backend` column the next time a row
 from cubesip import load_config
 from cubesip.manifest import Manifest
 
-manifest = Manifest(load_config().manifest)
+manifest = Manifest.from_config(load_config())  # also checks az:// files on Azure
 summary = manifest.summarize()  # dict: rows, files, total and missing size, variables,
                                 # geohashes, period, and a `by_dataset` DataFrame
 missing = manifest.find_missing()  # DataFrame: one row per recorded file that is gone
@@ -233,8 +257,9 @@ removed = manifest.prune()  # drop those rows (locked, atomic rewrite); returns 
 
 `summarize()` returns plain data for programmatic use: scalar counts, sorted lists of
 drivers/users/hosts, and a `by_dataset` DataFrame (files, variables, cells, size and period
-per driver/dataset/back-end). A file counts as missing when its path no longer exists or its
-address is not a `file://` URI; `prune()` rewrites the CSV under the same lock as normal
+per driver/dataset/back-end). A file counts as missing when its path no longer exists, its
+blob is gone from Azure (checked only with Azure credentials), or its address is neither a
+`file://` nor an `az://` URI; `prune()` rewrites the CSV under the same lock as normal
 appends, keeps every remaining row (including columns written by other versions) and writes
 nothing when there is nothing to remove.
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from cubesip.azure_storage import is_azure_uri
 from cubesip.config import Config
 from cubesip.drivers import DatasetInfo, DatasetNotFoundError, Driver, SizeEstimate, get_driver
 from cubesip.manifest import CacheHit, Manifest
@@ -45,9 +46,9 @@ class CheckReport:
             f"@ {r.geohash}, {period}"
         ]
         if self.cache_hit is not None:
-            lines.append(
-                f"  status : cached (geohash {self.cache_hit.geohash}) in {self.cache_hit.path}"
-            )
+            hit = self.cache_hit
+            where = hit.uri if is_azure_uri(hit.uri) else hit.path
+            lines.append(f"  status : cached (geohash {hit.geohash}) in {where}")
         elif self.ok:
             lines.append("  status : ready to download")
         else:
@@ -103,9 +104,9 @@ def check(request: Request, config: Config, driver: Driver | None = None) -> Che
         report.error = str(exc)
         return report
     backend = driver.backend_url
-    report.cache_hit = Manifest(config.manifest).find_covering(request, key, backend)
+    report.cache_hit = Manifest.from_config(config).find_covering(request, key, backend)
     if report.cache_hit is not None:
-        log.info("cache hit: %s", report.cache_hit.path)
+        log.info("cache hit: %s", report.cache_hit.uri)
         if backend and not report.cache_hit.backend:
             report.warnings.append(
                 "the cached file was recorded before cubesip tracked back-ends; it is assumed "

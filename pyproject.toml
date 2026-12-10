@@ -34,11 +34,16 @@ dependencies = [
 tessera = [
     "geotessera>=0.11.0 ; python_full_version >= '3.12'",
 ]
+# writing outputs to Azure Blob Storage (target_dir: az://<container>/<folder>)
+azure = [
+    "azure-storage-blob>=12.19",
+]
 
 [dependency-groups]
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",
+    "azure-storage-blob>=12.19",
 ]
 examples = [
     "ipykernel>=6.29",

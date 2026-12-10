@@ -6,7 +6,8 @@
 manifest: ./data/manifest.csv
 
 # Default folder for the downloaded NetCDF files. A request can write elsewhere by setting its
-# own `target_dir`. Relative paths are taken from the folder of this file.
+# own `target_dir` (a local folder, or az://<container>/<folder> for the Azure Storage account
+# below). Relative paths are taken from the folder of this file.
 data_dir: ./data
 
 # --- openEO back-ends -------------------------------------------------------------------
@@ -56,3 +57,14 @@ gfw:
   # and create a key as described at https://data-api.globalforestwatch.org/#tag/Authentication
   # Can also be given as $GFW_API_KEY.
   api_key: ""
+
+# --- Azure Blob Storage -------------------------------------------------------------------
+# Used by requests with "target_dir": "az://<container>/<folder>": the NetCDF is written
+# locally, then uploaded to that container. Needs `pip install 'cubesip[azure]'`.
+# Account and key can also be given as $AZURE_STORAGE_ACCOUNT and $AZURE_STORAGE_KEY.
+azure:
+  account: ""
+  key: ""
+  # endpoint_suffix: core.windows.net
+  # Local copies of the files on Azure (xarray opens local files). Default: <data_dir>/_azure
+  # cache_dir: ""

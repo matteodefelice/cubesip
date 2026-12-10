@@ -1,5 +1,5 @@
-"""YAML configuration: credentials for the openEO back-ends / Earth Data Hub / GFW, the manifest
-and the default data folder.
+"""YAML configuration: credentials for the openEO back-ends / Earth Data Hub / GFW / Azure
+Storage, the manifest and the default data folder.
 
 The real file (``cubesip.yaml``) is git-ignored; ``cubesip.example.yaml`` is the template.
 Secrets are held as ``SecretStr`` so they never show up in reprs, logs or tracebacks.
@@ -65,6 +65,18 @@ class GfwConfig(_Section):
     api_key: SecretStr | None = None
 
 
+class AzureConfig(_Section):
+    """The Azure Storage account that requests with ``target_dir: az://<container>/<folder>``
+    write to. Account and key can also come from $AZURE_STORAGE_ACCOUNT / $AZURE_STORAGE_KEY.
+    """
+
+    account: str | None = None
+    key: SecretStr | None = None
+    endpoint_suffix: str = "core.windows.net"
+    # Local copies of the files on Azure (xarray opens local files); default <data_dir>/_azure.
+    cache_dir: Path | None = None
+
+
 class Config(_Section):
     manifest: Path
     # Folder for downloaded NetCDF files when a request does not give its own target_dir.
@@ -76,6 +88,7 @@ class Config(_Section):
     stac: StacConfig = Field(default_factory=StacConfig)
     earthdatahub: EarthDataHubConfig = Field(default_factory=EarthDataHubConfig)
     gfw: GfwConfig = Field(default_factory=GfwConfig)
+    azure: AzureConfig = Field(default_factory=AzureConfig)
 
 
 def find_config(path: str | Path | None = None) -> Path:
@@ -105,11 +118,13 @@ def load_config(path: str | Path | None = None) -> Config:
     config_path = find_config(path)
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
     # Empty strings in the template mean "not set".
-    for section in ("openeo", "cdse_federation", "stac", "earthdatahub", "gfw"):
+    for section in ("openeo", "cdse_federation", "stac", "earthdatahub", "gfw", "azure"):
         _drop_empty(raw.get(section))
     config = Config.model_validate(raw)
     config.manifest = _resolve(config.manifest, config_path.parent)
     config.data_dir = _resolve(config.data_dir, config_path.parent)
+    if config.azure.cache_dir is not None:
+        config.azure.cache_dir = _resolve(config.azure.cache_dir, config_path.parent)
     return config
 
 

@@ -2,6 +2,8 @@
 
 One row per variable per NetCDF file; all rows written by the same run share ``request_id``.
 Appends are guarded by a lock file next to the CSV so several users/machines can share it.
+Files are local (``file://`` URIs) or on Azure Storage (``az://<container>/<path>``, see
+:mod:`cubesip.azure_storage`); the manifest itself is always a local file.
 """
 
 from __future__ import annotations
@@ -10,10 +12,11 @@ import csv
 import getpass
 import socket
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
@@ -21,7 +24,11 @@ import pandas as pd
 from filelock import FileLock
 
 from cubesip import geohash as gh
+from cubesip.azure_storage import AzureStorage, is_azure_uri
 from cubesip.request import Request
+
+if TYPE_CHECKING:
+    from cubesip.config import Config
 
 COLUMNS = [
     "request_id",  # uuid4 hex, shared by the rows of one file
@@ -38,7 +45,7 @@ COLUMNS = [
     "options",  # canonical JSON (sorted keys) of request.options
     "crs",  # native CRS of the file, e.g. EPSG:32632
     "file_size_bytes",  # size of the whole file (repeated on each row)
-    "uri",  # file:// URI of the NetCDF
+    "uri",  # file:// URI of the NetCDF, or az://<container>/<path> on Azure Storage
     "cubesip_version",
 ]
 
@@ -50,7 +57,7 @@ class CacheHit:
     """A manifest file that fully covers a request."""
 
     uri: str
-    path: Path
+    path: Path  # the file; for an az:// uri, where its local copy is (or will be) kept
     geohash: str  # geohash of the cached file (equal to or an ancestor of the request's)
     request_id: str
     timestamp_utc: str
@@ -83,9 +90,11 @@ def make_rows(
     crs: str,
     backend: str = "",
     request_id: str | None = None,
+    uri: str | None = None,
 ) -> list[dict[str, str]]:
     """Build the manifest rows for a file that was just written: one row per variable, each saying
-    who downloaded what, when, from where, and where the file is.
+    who downloaded what, when, from where, and where the file is. ``path`` is the local file;
+    ``uri`` replaces its file:// address (for a file uploaded to Azure, its az:// address).
     """
     from cubesip import __version__
 
@@ -103,7 +112,7 @@ def make_rows(
         "options": request.options_key,
         "crs": crs,
         "file_size_bytes": str(Path(path).stat().st_size),
-        "uri": path_to_uri(path),
+        "uri": uri or path_to_uri(path),
         "cubesip_version": __version__,
     }
     return [{**common, "variable": variable} for variable in request.variables]
@@ -129,6 +138,9 @@ def _uri_exists(uri: str) -> bool:
         return False
 
 
+Exists = Callable[[str], bool]
+
+
 _FILE_VIEW_DTYPES = {
     "uri": str,
     "driver": str,
@@ -150,14 +162,16 @@ def _empty_frame(dtypes: dict[str, str | type]) -> pd.DataFrame:
     return pd.DataFrame(columns=list(dtypes)).astype(dtypes)
 
 
-def _file_view(frame: pd.DataFrame) -> pd.DataFrame:
+def _file_view(frame: pd.DataFrame, exists: Exists = _uri_exists) -> pd.DataFrame:
     """Collapse the manifest to one row per file (uri): the newest metadata of that file, its
-    variables joined together, how many rows it spans, and whether it is still on disk.
+    variables joined together, how many rows it spans, and whether it still exists (``exists``
+    tells, given a uri).
     """
     if frame.empty:
         return _empty_frame(_FILE_VIEW_DTYPES)
     sizes = pd.to_numeric(frame["file_size_bytes"], errors="coerce").fillna(0).astype("int64")
-    ordered = frame.assign(file_size_bytes=sizes, exists=frame["uri"].map(_uri_exists)).sort_values(
+    found = {uri: exists(uri) for uri in frame["uri"].unique()}  # one check per file
+    ordered = frame.assign(file_size_bytes=sizes, exists=frame["uri"].map(found)).sort_values(
         "timestamp_utc", kind="stable"
     )
     return (
@@ -229,10 +243,31 @@ def _missing(view: pd.DataFrame) -> pd.DataFrame:
 
 
 class Manifest:
-    def __init__(self, path: Path) -> None:
-        """Point at the manifest CSV file and at the lock file that sits next to it."""
+    def __init__(self, path: Path, azure: AzureStorage | None = None) -> None:
+        """Point at the manifest CSV file and at the lock file that sits next to it. ``azure`` is
+        the storage that az:// files are checked on; without it (or without its credentials)
+        those files can be neither checked nor reused, and count as still existing.
+        """
         self.path = Path(path)
         self.lock_path = self.path.with_name(self.path.name + ".lock")
+        self.azure = azure
+
+    @classmethod
+    def from_config(cls, config: Config) -> Manifest:
+        """The manifest set in a config, checking az:// files on the config's Azure storage."""
+        return cls(config.manifest, azure=AzureStorage.from_config(config))
+
+    def _azure_ready(self) -> bool:
+        """True when az:// files can be checked: a storage with credentials was given."""
+        return self.azure is not None and self.azure.configured
+
+    def _exists(self, uri: str) -> bool:
+        """Whether a recorded file still exists: on disk for file:// uris, on Azure for az://
+        uris. An az:// file that cannot be checked counts as existing, so it is never pruned.
+        """
+        if is_azure_uri(uri):
+            return self.azure.exists(uri) if self._azure_ready() else True
+        return _uri_exists(uri)
 
     def read(self) -> pd.DataFrame:
         """Read every row of the manifest as text. If the file does not exist yet, return an empty
@@ -299,6 +334,7 @@ class Manifest:
         requested days (or both are static), it holds every requested variable and it still
         exists. Rows without a back-end (written before cubesip recorded it) match any
         back-end. The longest geohash wins, then a recorded back-end, then the most recent.
+        An az:// file counts only when the Azure storage can be reached and the blob exists.
         """
         frame = self.read()
         if frame.empty:
@@ -327,12 +363,17 @@ class Manifest:
         for uri, rows in frame.groupby("uri", sort=False):
             if not wanted <= set(rows["variable"]):
                 continue
-            try:
-                path = uri_to_path(str(uri))
-            except ValueError:
-                continue
-            if not path.is_file():
-                continue
+            if is_azure_uri(uri):
+                if not self._azure_ready() or not self.azure.exists(str(uri)):
+                    continue
+                path = self.azure.local_path(str(uri))
+            else:
+                try:
+                    path = uri_to_path(str(uri))
+                except ValueError:
+                    continue
+                if not path.is_file():
+                    continue
             latest = rows.sort_values("timestamp_utc").iloc[-1]
             candidates.append(
                 CacheHit(
@@ -358,7 +399,7 @@ class Manifest:
         or missing manifest (all counts zero, empty lists and an empty ``by_dataset``).
         """
         frame = self.read()
-        view = _file_view(frame)
+        view = _file_view(frame, self._exists)
         missing = view[~view["exists"]]
         return {
             "manifest": str(self.path),
@@ -384,10 +425,11 @@ class Manifest:
     def find_missing(self) -> pd.DataFrame:
         """Report the files the manifest records that can no longer be opened, one row per file
         (newest metadata, variables joined together, row count, recorded size), in manifest
-        order. A file counts as missing when its path no longer exists or its address is not a
-        file:// URI; an empty or missing manifest gives an empty report.
+        order. A file counts as missing when its path no longer exists, its address is neither a
+        file:// nor an az:// URI, or its blob is gone (checked only when the Azure credentials
+        are available); an empty or missing manifest gives an empty report.
         """
-        return _missing(_file_view(self.read()))
+        return _missing(_file_view(self.read(), self._exists))
 
     def prune(self) -> pd.DataFrame:
         """Remove from the manifest the rows of files that are no longer on disk (the ones
@@ -397,10 +439,10 @@ class Manifest:
         cubesip included. Nothing is written when there is nothing to remove.
         """
         if not self.path.is_file():
-            return _missing(_file_view(self.read()))
+            return _missing(_file_view(self.read(), self._exists))
         with FileLock(self.lock_path, timeout=LOCK_TIMEOUT_S):
             frame = self.read()
-            report = _missing(_file_view(frame))
+            report = _missing(_file_view(frame, self._exists))
             if report.empty:
                 return report
             keep = frame[~frame["uri"].isin(report["uri"])]

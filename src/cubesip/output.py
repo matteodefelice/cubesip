@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 
+from cubesip.azure_storage import is_azure_uri, join_uri
 from cubesip.request import Request, canonical_json
 
 _KEEP_ENCODING = ("grid_mapping", "coordinates")
@@ -36,10 +37,11 @@ def output_path(
     backend: str = "",
     default_dir: str | Path = "data",
     slug: str | None = None,
-) -> Path:
+) -> Path | str:
     """Choose where to save the NetCDF file of a request: inside the request's ``target_dir``, or
     ``default_dir`` (the config's ``data_dir``) when the request gives none. The file name looks
-    like ``{driver}_{slug}_{geohash}_{start}-{end}_{hash8}.nc``.
+    like ``{driver}_{slug}_{geohash}_{start}-{end}_{hash8}.nc``. An ``az://`` folder gives an
+    ``az://`` address (text); a local folder gives an absolute path.
 
     ``hash8`` covers dataset, variables, options and back-end, so the same request sent to
     two back-ends gives two files instead of one overwriting the other. ``slug`` replaces the
@@ -60,6 +62,8 @@ def output_path(
     label = slug or dataset_slug(dataset_key)
     name = f"{request.driver}_{label}_{request.geohash}_{period}_{digest}.nc"
     folder = request.target_dir if request.target_dir is not None else default_dir
+    if is_azure_uri(folder):
+        return join_uri(str(folder), name)
     return Path(folder).expanduser().resolve() / name
 
 

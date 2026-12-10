@@ -20,6 +20,7 @@ from typing import Any
 import xarray as xr
 
 from cubesip import checker, databricks, spatial
+from cubesip.azure_storage import AzureStorage, is_azure_uri
 from cubesip.config import Config, load_config
 from cubesip.drivers import get_driver
 from cubesip.manifest import Manifest, make_rows
@@ -34,10 +35,11 @@ ConfigLike = Config | str | Path | None
 
 @dataclass
 class Result:
-    path: Path  # new NetCDF, or the cached file when from_cache is True
+    path: Path  # new NetCDF, or the cached file when from_cache is True (local copy for az://)
     dataset: xr.Dataset  # lazy, already subset to the request
     from_cache: bool
     manifest_rows: list[dict[str, str]] = field(default_factory=list)  # empty on cache hit
+    uri: str = ""  # where the file is recorded in the manifest: file://... or az://...
 
 
 def check(request: RequestLike, config: ConfigLike = None) -> checker.CheckReport:
@@ -52,7 +54,9 @@ def run(request: RequestLike, config: ConfigLike = None, *, force: bool = False)
     open that file and return the part that was asked for, without writing anything. Otherwise
     download the data with the right driver, save them as a NetCDF file in the request's
     ``target_dir`` (or the config's ``data_dir`` when the request gives none), and record the file
-    in the manifest so it can be reused next time.
+    in the manifest so it can be reused next time. A ``target_dir`` of ``az://<container>/<folder>``
+    uploads the file to Azure Storage and keeps a local copy to open (see
+    :mod:`cubesip.azure_storage`).
     """
     req = _as_request(request)
     cfg = _as_config(config)
@@ -60,14 +64,16 @@ def run(request: RequestLike, config: ConfigLike = None, *, force: bool = False)
     driver.validate(req)
     key = driver.dataset_key(req.dataset)
     backend = driver.backend_url
-    manifest = Manifest(cfg.manifest)
+    azure = AzureStorage.from_config(cfg)
+    manifest = Manifest(cfg.manifest, azure=azure)  # same storage: one connection
 
     if not force:
         hit = manifest.find_covering(req, key, backend)
         if hit is not None:
-            log.info("serving %s from cache %s", req.geohash, hit.path)
-            view = spatial.subset(open_netcdf(hit.path), req.bbox, req.time, req.variables)
-            return Result(path=hit.path, dataset=view, from_cache=True)
+            log.info("serving %s from cache %s", req.geohash, hit.uri)
+            path = azure.local_copy(hit.uri) if is_azure_uri(hit.uri) else hit.path
+            view = spatial.subset(open_netcdf(path), req.bbox, req.time, req.variables)
+            return Result(path=path, dataset=view, from_cache=True, uri=hit.uri)
 
     info = driver.describe(req)
     if info.missing_variables:
@@ -76,11 +82,17 @@ def run(request: RequestLike, config: ConfigLike = None, *, force: bool = False)
             f"available: {info.available_variables}"
         )
 
-    out_path = output_path(req, key, backend, cfg.data_dir, slug=driver.file_slug(key))
-    log.info("fetching %s %s for %s -> %s", req.driver, key, req.geohash, out_path)
-    if req.stage_locally:
+    target = output_path(req, key, backend, cfg.data_dir, slug=driver.file_slug(key))
+    log.info("fetching %s %s for %s -> %s", req.driver, key, req.geohash, target)
+    uri = None
+    if is_azure_uri(target):
+        uri = str(target)
+        out_path = _fetch_to_azure(driver, req, uri, azure)
+    elif req.stage_locally:
+        out_path = Path(target)
         _fetch_staged(driver, req, out_path)
     else:
+        out_path = Path(target)
         _fetch_in_place(driver, req, out_path)
 
     dataset = open_netcdf(out_path)
@@ -88,9 +100,11 @@ def run(request: RequestLike, config: ConfigLike = None, *, force: bool = False)
         crs = spatial.native_crs(dataset)
     except ValueError:
         crs = ""
-    rows = make_rows(req, dataset_key=key, path=out_path, crs=crs, backend=backend)
+    rows = make_rows(req, dataset_key=key, path=out_path, crs=crs, backend=backend, uri=uri)
     manifest.append(rows)
-    return Result(path=out_path, dataset=dataset, from_cache=False, manifest_rows=rows)
+    return Result(
+        path=out_path, dataset=dataset, from_cache=False, manifest_rows=rows, uri=rows[0]["uri"]
+    )
 
 
 def _fetch_in_place(driver: Any, req: Request, out_path: Path) -> None:
@@ -123,6 +137,18 @@ def _fetch_staged(driver: Any, req: Request, out_path: Path) -> None:
         driver.fetch(req, local)
         log.info("moving %s -> %s with dbutils", local, out_path)
         databricks.move_to_target(local, out_path)
+
+
+def _fetch_to_azure(driver: Any, req: Request, uri: str, azure: AzureStorage) -> Path:
+    """Download into a local temporary directory, upload the file to ``uri`` on Azure Storage and
+    keep a copy in the local Azure cache folder; returns that copy. The temporary directory is
+    removed in every case, and nothing is uploaded when the download fails.
+    """
+    with tempfile.TemporaryDirectory(prefix="cubesip-") as tmp:
+        local = Path(tmp) / uri.rsplit("/", 1)[-1]
+        driver.fetch(req, local)
+        log.info("uploading %s -> %s", local, uri)
+        return azure.upload(local, uri)
 
 
 def _as_request(request: RequestLike) -> Request:
