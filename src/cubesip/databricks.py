@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import shutil
 
 def get_dbutils() -> Any:
     """Return the Databricks ``dbutils`` object. Raises a RuntimeError outside Databricks."""
@@ -33,8 +34,16 @@ def get_dbutils() -> Any:
 
 def move_to_target(local_path: Path, target_path: Path) -> None:
     """Move a file from the local disk to its target (e.g. a Unity Catalog volume) with
-    ``dbutils.fs.mv``, creating the target folder first.
+    shutil, creating the target folder first.
     """
-    dbutils = get_dbutils()
-    dbutils.fs.mkdirs(Path(target_path).parent.as_posix())
-    dbutils.fs.mv(f"file:{Path(local_path).as_posix()}", Path(target_path).as_posix())
+    source = Path(local_path)
+    destination = Path(target_path)
+
+    destination.parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    shutil.copy2(source, destination)
+
+    source.unlink()
