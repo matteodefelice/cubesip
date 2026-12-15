@@ -217,35 +217,31 @@ def test_static_request_on_temporal_dataset_warns(config: Config, request_dict: 
     assert any("every time step" in w for w in report.warnings)
 
 
-class FakeDbutils:
-    """Stands in for Databricks dbutils: records calls and moves files on the local disk."""
+def _spy_moves(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, Path]]:
+    """Record every call to databricks.move_to_target while still running the real move."""
+    moves: list[tuple[Path, Path]] = []
+    real = api.databricks.move_to_target
 
-    def __init__(self) -> None:
-        self.calls: list[tuple] = []
-        self.fs = self
+    def spy(local_path: Path, target_path: Path) -> None:
+        moves.append((Path(local_path), Path(target_path)))
+        real(local_path, target_path)
 
-    def mkdirs(self, path: str) -> None:
-        self.calls.append(("mkdirs", path))
-        Path(path).mkdir(parents=True, exist_ok=True)
-
-    def mv(self, src: str, dst: str) -> None:
-        self.calls.append(("mv", src, dst))
-        assert src.startswith("file:")
-        Path(src.removeprefix("file:")).replace(dst)
+    monkeypatch.setattr(api.databricks, "move_to_target", spy)
+    return moves
 
 
-def test_stage_locally_moves_with_dbutils(
+def test_stage_locally_moves_to_target(
     config: Config, request_dict: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake = FakeDbutils()
-    monkeypatch.setattr(api.databricks, "get_dbutils", lambda: fake)
+    moves = _spy_moves(monkeypatch)
     result = cubesip.run({**request_dict, "stage_locally": True}, config)
     try:
         assert result.path.exists() and not result.from_cache
         assert result.path.parent == Path(request_dict["target_dir"]).resolve()
-        assert [c[0] for c in fake.calls] == ["mkdirs", "mv"]
-        assert fake.calls[1][2] == result.path.as_posix()
-        assert not Path(fake.calls[1][1].removeprefix("file:")).parent.exists()  # tmp cleaned
+        assert len(moves) == 1
+        local, target = moves[0]
+        assert target == result.path
+        assert not local.parent.exists()  # temporary directory cleaned
         assert set(result.dataset.data_vars) == {"t2m", "tp"}
     finally:
         result.dataset.close()
@@ -258,15 +254,19 @@ def test_stage_locally_moves_with_dbutils(
 def test_stage_locally_failed_fetch_moves_nothing(
     config: Config, request_dict: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake = FakeDbutils()
-    monkeypatch.setattr(api.databricks, "get_dbutils", lambda: fake)
+    moves = _spy_moves(monkeypatch)
     FakeDriver.fail = True
     with pytest.raises(RuntimeError):
         cubesip.run({**request_dict, "stage_locally": True}, config)
-    assert fake.calls == []
+    assert moves == []
     assert not config.manifest.exists()
 
 
-def test_stage_locally_outside_databricks_is_explained(config: Config, request_dict: dict) -> None:
-    with pytest.raises(RuntimeError, match="dbutils"):
-        cubesip.run({**request_dict, "stage_locally": True}, config)
+def test_move_to_target_creates_folder_and_removes_source(tmp_path: Path) -> None:
+    source = tmp_path / "local" / "file.nc"
+    source.parent.mkdir()
+    source.write_bytes(b"data")
+    target = tmp_path / "volume" / "nested" / "file.nc"
+    api.databricks.move_to_target(source, target)
+    assert target.read_bytes() == b"data"
+    assert not source.exists()

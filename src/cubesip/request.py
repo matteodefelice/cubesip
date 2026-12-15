@@ -119,7 +119,7 @@ class Request(BaseModel):
     stage_locally: bool = Field(
         default=False,
         description="Databricks: write the NetCDF to a local temporary directory (e.g. /tmp) "
-        "first, then move it to target_dir with dbutils.fs.mv. Needed for Unity Catalog "
+        "first, then copy it to target_dir and delete the local file. Needed for Unity Catalog "
         "volumes, which xarray cannot write to directly. Not needed for az:// targets.",
     )
     options: dict[str, Any] = Field(

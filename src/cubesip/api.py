@@ -129,13 +129,13 @@ def _fetch_in_place(driver: Any, req: Request, out_path: Path) -> None:
 
 def _fetch_staged(driver: Any, req: Request, out_path: Path) -> None:
     """Download into a local temporary directory, then move the file to ``out_path`` with
-    Databricks ``dbutils`` (for Unity Catalog volumes, which xarray cannot write to). The
-    temporary directory is removed in every case.
+    :func:`cubesip.databricks.move_to_target` (for Unity Catalog volumes, which xarray cannot
+    write to). The temporary directory is removed in every case.
     """
     with tempfile.TemporaryDirectory(prefix="cubesip-") as tmp:
         local = Path(tmp) / out_path.name
         driver.fetch(req, local)
-        log.info("moving %s -> %s with dbutils", local, out_path)
+        log.info("moving %s -> %s", local, out_path)
         databricks.move_to_target(local, out_path)
 
 
