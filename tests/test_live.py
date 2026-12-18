@@ -277,3 +277,28 @@ def test_gfm_valencia_flood(config, tmp_path: Path) -> None:
     assert ds["reference_water_mask"].dims == ("y", "x")
     assert result.manifest_rows[0]["crs"] == "EPSG:27704"
     assert cubesip.run({**request, "geohash": "ezp8qk"}, cfg).from_cache
+
+
+def test_sentinelhub_ssm_global(config, tmp_path: Path) -> None:
+    """CLMS global 1 km daily surface soil moisture (Sentinel Hub BYOC on CDSE), with the
+    sentinelhub section's OAuth client or the openeo CDSE login.
+    """
+    cfg = _isolated(config, tmp_path)
+    request = {
+        "driver": "sentinelhub",
+        "dataset": "ssm_global_1km_daily_v2",
+        "variables": ["SSM"],
+        "geohash": "u0947",
+        "time": {"start": "2024-06-01", "end": "2024-06-30"},
+        "target_dir": str(tmp_path),
+    }
+    report = cubesip.check(request, cfg)
+    assert report.ok, report.summary()
+    result = cubesip.run(request, cfg)
+    ds = result.dataset
+    assert ds.sizes["time"] == 30
+    assert float(ds["lon"][1] - ds["lon"][0]) == pytest.approx(1 / 112)
+    ssm = ds["SSM"].load()
+    assert int(((ssm > 0) & (ssm <= 200)).sum()) > 0
+    assert result.manifest_rows[0]["crs"] == "EPSG:4326"
+    assert cubesip.run({**request, "geohash": "u0947b"}, cfg).from_cache

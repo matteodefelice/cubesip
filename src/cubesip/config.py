@@ -1,5 +1,5 @@
-"""YAML configuration: credentials for the openEO back-ends / Earth Data Hub / GFW / Azure
-Storage, the manifest and the default data folder.
+"""YAML configuration: credentials for the openEO back-ends / Sentinel Hub / Earth Data Hub / GFW /
+Azure Storage, the manifest and the default data folder.
 
 The real file (``cubesip.yaml``) is git-ignored; ``cubesip.example.yaml`` is the template.
 Secrets are held as ``SecretStr`` so they never show up in reprs, logs or tracebacks.
@@ -60,6 +60,20 @@ class EarthDataHubConfig(_Section):
     token: SecretStr | None = None
 
 
+class SentinelHubConfig(_Section):
+    """Sentinel Hub on CDSE (BYOC collections such as the CLMS products). Without an OAuth
+    client, the login of the openeo section (CDSE) is reused.
+    """
+
+    url: str = "https://sh.dataspace.copernicus.eu"
+    token_url: str = (
+        "https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token"
+    )
+    # Sentinel Hub OAuth client (https://shapps.dataspace.copernicus.eu/dashboard)
+    client_id: str | None = None
+    client_secret: SecretStr | None = None
+
+
 class GfwConfig(_Section):
     # Global Forest Watch Data API key (https://data-api.globalforestwatch.org/#tag/Authentication)
     api_key: SecretStr | None = None
@@ -88,6 +102,7 @@ class Config(_Section):
     stac: StacConfig = Field(default_factory=StacConfig)
     earthdatahub: EarthDataHubConfig = Field(default_factory=EarthDataHubConfig)
     gfw: GfwConfig = Field(default_factory=GfwConfig)
+    sentinelhub: SentinelHubConfig = Field(default_factory=SentinelHubConfig)
     azure: AzureConfig = Field(default_factory=AzureConfig)
 
 
@@ -118,7 +133,15 @@ def load_config(path: str | Path | None = None) -> Config:
     config_path = find_config(path)
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
     # Empty strings in the template mean "not set".
-    for section in ("openeo", "cdse_federation", "stac", "earthdatahub", "gfw", "azure"):
+    for section in (
+        "openeo",
+        "cdse_federation",
+        "stac",
+        "earthdatahub",
+        "gfw",
+        "sentinelhub",
+        "azure",
+    ):
         _drop_empty(raw.get(section))
     config = Config.model_validate(raw)
     config.manifest = _resolve(config.manifest, config_path.parent)

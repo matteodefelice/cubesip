@@ -45,6 +45,16 @@ stac:
   # openEO back-end that runs load_stac: openeo or cdse_federation
   backend: openeo
 
+# --- Sentinel Hub (CDSE) ------------------------------------------------------------------
+# Used by the sentinelhub driver (BYOC collections, e.g. the CLMS global soil moisture).
+# Leave client_id/client_secret empty to reuse the openeo login above (when it is CDSE), or
+# create an OAuth client at https://shapps.dataspace.copernicus.eu/dashboard for runs without
+# a browser.
+sentinelhub:
+  url: https://sh.dataspace.copernicus.eu
+  client_id: ""
+  client_secret: ""
+
 # --- Earth Data Hub ------------------------------------------------------------------------
 earthdatahub:
   url: https://data.earthdatahub.destine.eu

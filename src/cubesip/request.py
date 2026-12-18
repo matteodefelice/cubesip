@@ -27,6 +27,7 @@ DriverName = Literal[
     "gfw",
     "aqueduct",
     "gfm",
+    "sentinelhub",
     "url",
     "local",
 ]
@@ -85,6 +86,8 @@ class Request(BaseModel):
         "'gfw' (Global Forest Watch raster layers: tree cover loss, alerts...), "
         "'aqueduct' (WRI Aqueduct Floods riverine and coastal flood depth per return period), "
         "'gfm' (Copernicus Global Flood Monitoring: Sentinel-1 flood extent per pass), "
+        "'sentinelhub' (Sentinel Hub BYOC collections on CDSE, e.g. the CLMS global 1 km "
+        "daily surface soil moisture), "
         "'url' (one GeoTIFF/NetCDF/Zarr on a web server, e.g. a global hazard map), "
         "'local' (Zarr/NetCDF/GeoTIFF on disk)."
     )
@@ -100,6 +103,8 @@ class Request(BaseModel):
         "aqueduct: <riverine|coastal>/<scenario>/... (e.g. riverine/rcp8p5/NorESM1-M/2050 or "
         "coastal/historical/nosub; variables are return periods, e.g. rp100); "
         "gfm: GFM (variables are layers, e.g. ensemble_flood_extent, exclusion_mask); "
+        "sentinelhub: BYOC collection id (byoc-<uuid> or <uuid>) or a known name "
+        "(ssm_global_1km_daily_v2; variables are bands, e.g. SSM); "
         "url: http(s) URL of the file or store, or <zip URL>!<GeoTIFF inside the zip>; "
         "local: path to the store/file.",
     )
@@ -126,7 +131,9 @@ class Request(BaseModel):
         default_factory=dict,
         description="Driver-specific extras, e.g. {'max_cloud_cover': 60} for openeo, "
         "cdse_federation and stac; {'bands': [0, 1, 2]} for tessera; "
-        "{'resolution': 0.25} for beeldmateriaal; {'grid': '10/40000'} for gfw.",
+        "{'resolution': 0.25} for beeldmateriaal; {'grid': '10/40000'} for gfw; "
+        "{'resolution': 0.0089285714} (degrees) for a sentinelhub collection cubesip does not "
+        "know.",
     )
 
     @field_validator("geohash")
