@@ -11,6 +11,7 @@ beeldmateriaal   ortho_hr / ortho_lr         Dutch 8 / 25 cm aerial orthophoto G
 gfw              GFW dataset[/version]       Global Forest Watch raster tiles (Data API)
 aqueduct         <flood type>/<scenario>/..  WRI Aqueduct Floods hazard maps (GeoTIFFs)
 gfm              GFM                         Copernicus Global Flood Monitoring (EODC STAC)
+sentinelhub      BYOC collection id / name   Sentinel Hub Process API on CDSE (CLMS products)
 url              GeoTIFF/NetCDF/Zarr URL     one file on a web server, read over HTTP ranges
 local            Zarr/NetCDF/GeoTIFF path    the local file system, read with xarray
 """
@@ -39,6 +40,7 @@ _REGISTRY = {
     "gfw": ("cubesip.drivers.gfw", "GfwDriver"),
     "aqueduct": ("cubesip.drivers.aqueduct", "AqueductDriver"),
     "gfm": ("cubesip.drivers.gfm", "GfmDriver"),
+    "sentinelhub": ("cubesip.drivers.sentinelhub", "SentinelHubDriver"),
     "url": ("cubesip.drivers.url", "UrlDriver"),
     "local": ("cubesip.drivers.local", "LocalDriver"),
 }

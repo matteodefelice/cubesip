@@ -3,7 +3,8 @@
 Retrieve remote sensing and climate data for a site or region, addressed by a
 [geohash](https://en.wikipedia.org/wiki/Geohash), from openEO back-ends, any STAC catalogue,
 Earth Data Hub, TESSERA embeddings, Dutch 8 cm aerial orthophotos, Global Forest Watch
-layers, WRI Aqueduct flood hazard maps, Copernicus Global Flood Monitoring, single files on a web server (e.g. global hazard maps) or local Zarr/NetCDF/GeoTIFF,
+layers, WRI Aqueduct flood hazard maps, Copernicus Global Flood Monitoring, CLMS products on
+Sentinel Hub (e.g. global 1 km daily soil moisture), single files on a web server (e.g. global hazard maps) or local Zarr/NetCDF/GeoTIFF,
 with a shared CSV manifest that avoids downloading the same data twice.
 
 See [plan.MD](plan.MD) for the goals and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for
@@ -106,6 +107,13 @@ uv run --group examples python examples/aqueduct_floods.py
 Monitoring: flooded area per Sentinel-1 pass, the largest flood and how often each pixel was
 flooded. No account is needed; the first run takes under a minute.
 
+[examples/ssm_polygon_monthly_mean.ipynb](examples/ssm_polygon_monthly_mean.ipynb) uses the
+`sentinelhub` driver to compute the mean surface soil moisture of a polygon over one month,
+from the CLMS global 1 km daily product (Sentinel-1): stored values to % of saturation,
+the days with observations, a map of the monthly mean per pixel and how many days each rests
+on, then the area-weighted polygon mean. It needs a Copernicus Data Space account (the
+`openeo` login is reused); the download is under 1 MB.
+
 [examples/forest_loss.py](examples/forest_loss.py) reads three Global Forest Watch layers
 with the `gfw` driver for a 5 x 5 km cell in Rondonia (Brazil): tree cover density in 2000,
 the year of tree cover loss and the integrated deforestation alerts. It sums the loss in
@@ -182,7 +190,8 @@ openEO), `edh` (Earth Data Hub), `tessera` (TESSERA embeddings), `beeldmateriaal
 RGB and near-infrared aerial orthophotos of the Netherlands, as in PDOK Luchtfoto), `gfw`
 (Global Forest Watch raster layers), `aqueduct` (WRI Aqueduct Floods riverine and coastal
 flood depth per return period, today and under RCP 4.5 / 8.5), `gfm` (Copernicus Global
-Flood Monitoring: Sentinel-1 flood extent per pass), `url`
+Flood Monitoring: Sentinel-1 flood extent per pass), `sentinelhub` (Sentinel Hub BYOC
+collections on CDSE, such as the CLMS global 1 km daily surface soil moisture), `url`
 (one GeoTIFF, NetCDF or Zarr on a web server, also a GeoTIFF inside a remote zip) and
 `local` (Zarr, NetCDF, GeoTIFF). See [docs/drivers.md](docs/drivers.md) for what each one
 needs, how to filter scenes, and which filter operators the back-ends accept.
@@ -194,8 +203,8 @@ Request documents follow [schemas/request.schema.json](schemas/request.schema.js
 
 | Field | Meaning |
 |---|---|
-| `driver` | `openeo`, `cdse_federation`, `stac`, `edh`, `tessera`, `beeldmateriaal`, `url` or `local` (see [docs/drivers.md](docs/drivers.md)) |
-| `dataset` | openEO collection id (`openeo`, `cdse_federation`); STAC collection URL (`stac`); EDH dataset path (`era5/era5-single-levels-atmosphere-v0`); TESSERA store version (`v1.1`); `ortho_hr` (8 cm) or `ortho_lr` (25 cm) (`beeldmateriaal`); file URL, or `<zip URL>!<GeoTIFF inside>` (`url`); local path |
+| `driver` | `openeo`, `cdse_federation`, `stac`, `edh`, `tessera`, `beeldmateriaal`, `gfw`, `aqueduct`, `gfm`, `sentinelhub`, `url` or `local` (see [docs/drivers.md](docs/drivers.md)) |
+| `dataset` | openEO collection id (`openeo`, `cdse_federation`); STAC collection URL (`stac`); EDH dataset path (`era5/era5-single-levels-atmosphere-v0`); TESSERA store version (`v1.1`); `ortho_hr` (8 cm) or `ortho_lr` (25 cm) (`beeldmateriaal`); BYOC collection id or `ssm_global_1km_daily_v2` (`sentinelhub`); file URL, or `<zip URL>!<GeoTIFF inside>` (`url`); local path |
 | `variables` | bands / variables to retrieve |
 | `geohash` | area of interest (the geohash cell) |
 | `time` | `{"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}`, both days included; `null` for static data |

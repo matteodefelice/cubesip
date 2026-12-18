@@ -14,6 +14,7 @@ from. To add a new source, see [writing-a-driver.md](writing-a-driver.md).
 | `gfw` | GFW Data API dataset id, optionally with a version, e.g. `umd_tree_cover_loss` or `umd_tree_cover_loss/v1.12` | [Global Forest Watch](https://www.globalforestwatch.org) raster layers (tree cover loss, tree cover density, integrated deforestation alerts, primary forests, forest carbon...), read window by window from the 10° GeoTIFF tiles behind the [GFW Data API](https://data-api.globalforestwatch.org) | `gfw` (API key) |
 | `aqueduct` | flood type and scenario, e.g. `riverine/rcp8p5/NorESM1-M/2050` or `coastal/historical/nosub` | [WRI Aqueduct Floods hazard maps](https://datasets.wri.org/datasets/aqueduct-floods-hazard-maps) v2: global riverine and coastal inundation depth (~1 km) per return period, read window by window from the GeoTIFFs on `aqueduct.wridata.org` | none |
 | `gfm` | `GFM` | [Copernicus Global Flood Monitoring](https://global-flood.emergency.copernicus.eu/): Sentinel-1 flood and water extent, likelihood, exclusion mask and advisory flags at 20 m, one time step per Sentinel-1 pass, read window by window from the cloud-optimised GeoTIFFs listed in [EODC's public STAC catalogue](https://stac.eodc.eu/api/v1/collections/GFM) | none |
+| `sentinelhub` | Sentinel Hub BYOC collection id, `byoc-<uuid>` or `<uuid>`, or a known name: `ssm_global_1km_daily_v2` | [Sentinel Hub](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub.html) on CDSE: BYOC collections, such as the CLMS products that CDSE serves only there (e.g. the global 1 km daily surface soil moisture), read with the Process API on their native grid | `sentinelhub` (optional: reuses the `openeo` CDSE login) |
 | `url` | `http(s)` URL of a GeoTIFF/COG, NetCDF or Zarr store, or `<zip URL>!<GeoTIFF inside the zip>` | one file on a web server, read with HTTP range requests (GDAL `/vsicurl/` and `/vsizip/`, netCDF-C byte-range mode, Zarr over HTTP); meant for global hazard and exposure maps such as those in the [Climate Risk STAC](https://climate-risk-data.github.io/climate-risk-stac/) | none |
 | `local` | path to a Zarr store, NetCDF or GeoTIFF | the local file system, read with xarray | none |
 
@@ -389,6 +390,66 @@ flood = result.dataset["ensemble_flood_extent"]  # uint8 (time, y, x): 0 no, 1 f
 [examples/gfm_valencia_floods_2024.ipynb](../examples/gfm_valencia_floods_2024.ipynb) maps
 the October 2024 floods south of Valencia: flooded area per pass, the largest flood and how
 often each pixel was flooded.
+
+## Sentinel Hub BYOC collections (CLMS): `sentinelhub`
+
+CDSE serves many [Copernicus Land Monitoring Service](https://land.copernicus.eu/) (CLMS)
+products as Sentinel Hub "Bring Your Own COG" (BYOC) collections. Some are also openEO
+collections (e.g. `CLMS_SSM_EUROPE_1KM_DAILY_V1`, for the `openeo` driver), but others are
+only on Sentinel Hub. One of these is the global 1 km daily
+[surface soil moisture v2](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/clms/bio-geophysical-parameters/soil-moisture/surface-soil-moisture/ssm_global_1km_daily_v2.html)
+(SSM, from Sentinel-1, 2015 to present). The `sentinelhub` driver reads them with the
+[Process API](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Process.html):
+it lists the days with data in the catalogue, then fetches every day of the period over the
+cell in one call (several for long periods), with an evalscript that returns the raw values.
+
+```python
+result = cubesip.run(
+    {
+        "driver": "sentinelhub",
+        "dataset": "ssm_global_1km_daily_v2",  # or byoc-870b5ab7-e33d-4cf8-a30a-bab11d3c8101
+        "variables": ["SSM"],
+        "geohash": "u094",  # Beauce, France
+        "time": {"start": "2024-05-01", "end": "2024-06-30"},
+        "target_dir": "./data",
+    }
+)
+ssm = result.dataset["SSM"]  # uint8 (time, lat, lon): % saturation x 2, 255 nodata
+ssm_percent = ssm.where(ssm <= 200) * 0.5
+```
+
+- **Datasets**: a BYOC collection id, written `byoc-<uuid>` or `<uuid>`. Each CLMS product
+  page under [Sentinel Hub > Data > CLMS](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/clms.html)
+  gives its id. cubesip knows the grid of `ssm_global_1km_daily_v2`, which can be named that
+  way. For any other collection, give its native pixel size in degrees as
+  `options.resolution` (e.g. `0.0089285714`, 1/112, for the CLMS 1 km global grid,
+  `0.0029761905`, 1/336, for 300 m). Pixels are aligned on whole multiples of it from
+  -180 / 90, as in the CLMS global products, so no value is resampled. Set it wrong and the
+  data are resampled (nearest neighbour) to that grid.
+- **Variables** are the band names in the catalogue's `eo:bands` (`check` lists them). The
+  SSM product page also lists an uncertainty band `UNC`, but the collection on CDSE has only
+  `SSM` (checked December 2026).
+- **Time steps**: one per day with data in the collection. SSM has a value only where
+  Sentinel-1 passed that day, about every 1-3 days in Europe; the other days are kept, all
+  nodata. When every value is nodata (e.g. a cell at sea), `run` raises `EmptyResultError`.
+- **Values** are returned as stored (`units: DN` in the evalscript), with the collection's
+  data type: SSM is `uint8`, 0-200 for 0-100 % of saturation (scale 0.5), 255 nodata. The
+  nodata value is in the attribute `nodata` (not `_FillValue`, so integers stay integers);
+  for known collections, `comment` gives the scale.
+- **Grid**: EPSG:4326, edges snapped outwards to the native pixels. The Process API returns
+  at most 2500 x 2500 pixels per call, so at 1 km a level-1 cell is refused (use
+  `cubesip.split`). A level-4 cell (~39 x 20 km) is 40 x 21 pixels at 1 km, about 300 KB per
+  year of SSM.
+- **Login**: with no `sentinelhub` section, the driver reuses the `openeo` login when that
+  points at CDSE (the CDSE openEO login is a Sentinel Hub client). For runs without a browser,
+  create an OAuth client in the
+  [Sentinel Hub dashboard](https://shapps.dataspace.copernicus.eu/dashboard) and set
+  `sentinelhub.client_id` / `client_secret`.
+- **Cost**: each call uses Sentinel Hub processing units from the monthly quota of the CDSE
+  account; the small 1 km cubes cubesip asks for use very few.
+
+[examples/ssm_polygon_monthly_mean.ipynb](../examples/ssm_polygon_monthly_mean.ipynb)
+computes the monthly mean soil moisture of a polygon on the northern Spanish plateau.
 
 ## Files on a web server: `url`
 

@@ -1,0 +1,8 @@
+{
+  "driver": "sentinelhub",
+  "dataset": "ssm_global_1km_daily_v2",
+  "variables": ["SSM"],
+  "geohash": "u094",
+  "time": {"start": "2024-05-01", "end": "2024-06-30"},
+  "target_dir": "./data"
+}
